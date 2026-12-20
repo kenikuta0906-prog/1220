@@ -202,6 +202,15 @@ export const ZoomablePhotoPreview: React.FC<ZoomablePhotoPreviewProps> = ({
       panDragRef.current = null;
 
       if (wasTap && src && stageRef.current) {
+        if (onPhotoTapRef.current && !fullscreen) {
+          if (singleTapTimerRef.current !== null) {
+            window.clearTimeout(singleTapTimerRef.current);
+            singleTapTimerRef.current = null;
+          }
+          lastTapRef.current = {at: 0, x: 0, y: 0};
+          onPhotoTapRef.current();
+          return;
+        }
         const now = Date.now();
         const prevTap = lastTapRef.current;
         if (

@@ -287,6 +287,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         volumeControlStream = AudioManager.STREAM_MUSIC
+        applyInstantRotationAnimation()
         syncScreenOrientation()
         if (savedInstanceState != null) {
             pendingSaveContent = savedInstanceState.getString("pendingSaveContent")
@@ -599,8 +600,19 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         return resources.configuration.smallestScreenWidthDp < 600
     }
 
+    private fun applyInstantRotationAnimation() {
+        runCatching {
+            val lp = window.attributes
+            if (lp.rotationAnimation != WindowManager.LayoutParams.ROTATION_ANIMATION_JUMPCUT) {
+                lp.rotationAnimation = WindowManager.LayoutParams.ROTATION_ANIMATION_JUMPCUT
+                window.attributes = lp
+            }
+        }
+    }
+
     private fun syncScreenOrientation() {
         runOnUiThread {
+            applyInstantRotationAnimation()
             if (!isSmartphoneDevice()) {
                 requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                 return@runOnUiThread

@@ -558,9 +558,7 @@ export const SurveyPlanMap: React.FC<SurveyPlanMapProps> = ({
   const pinchStateRef = useRef<{
     dist: number;
     ppm: number;
-    angleRad: number;
     rotDeg: number;
-    twistActive: boolean;
     worldMid: {x: number; y: number};
   } | null>(null);
   const wrapRectRef = useRef<DOMRect | null>(null);
@@ -737,6 +735,12 @@ export const SurveyPlanMap: React.FC<SurveyPlanMapProps> = ({
   }, []);
   const rotRef = useRef(mapRotationDeg);
   rotRef.current = mapRotationDeg;
+  const renderedViewRef = useRef<{cx: number; cy: number; ppm: number; rotDeg: number}>({
+    cx: center.cx,
+    cy: center.cy,
+    ppm: pixelsPerMeter,
+    rotDeg: mapRotationDeg,
+  });
   const autoRotateRef = useRef(autoRotateByHeading);
   autoRotateRef.current = autoRotateByHeading;
   const headingSensorSeenAtRef = useRef(0);
@@ -1555,6 +1559,32 @@ export const SurveyPlanMap: React.FC<SurveyPlanMapProps> = ({
     };
   };
 
+  const writeGpuTransform = (
+    el: HTMLDivElement,
+    target: {cx: number; cy: number; ppm: number; rotDeg: number}
+  ) => {
+    const base = renderedViewRef.current;
+    const {w, h} = viewSizeRef.current;
+    const rect = wrapRectRef.current;
+    const cssScaleX = rect && rect.width > 0 ? w / rect.width : 1;
+    const cssScaleY = rect && rect.height > 0 ? h / rect.height : 1;
+    const scale = target.ppm / base.ppm;
+    const dRotDeg = target.rotDeg - base.rotDeg;
+    const targetRad = (target.rotDeg * Math.PI) / 180;
+    const du = (base.cx - target.cx) * target.ppm;
+    const dv = -(base.cy - target.cy) * target.ppm;
+    const c = Math.cos(targetRad);
+    const s = Math.sin(targetRad);
+    const txSvg = du * c - dv * s;
+    const tySvg = du * s + dv * c;
+    const txCss = txSvg / cssScaleX;
+    const tyCss = tySvg / cssScaleY;
+    el.style.transform =
+      Math.abs(dRotDeg) > 1e-4
+        ? `translate3d(${txCss}px, ${tyCss}px, 0) rotate(${dRotDeg}deg) scale(${scale})`
+        : `translate3d(${txCss}px, ${tyCss}px, 0) scale(${scale})`;
+  };
+
   const applyGpuViewTransform = (
     nextCx: number,
     nextCy: number,
@@ -1568,28 +1598,12 @@ export const SurveyPlanMap: React.FC<SurveyPlanMapProps> = ({
       const target = pendingViewRef.current;
       const el = svgTransformRef.current;
       if (!target || !el) return;
-      const baseCx = centerRef.current.cx;
-      const baseCy = centerRef.current.cy;
-      const basePpm = ppmRef.current;
-      const baseRotDeg = rotRef.current;
-      const {w, h} = viewSizeRef.current;
-      const rect = wrapRectRef.current;
-      const cssScaleX = rect && rect.width > 0 ? w / rect.width : 1;
-      const cssScaleY = rect && rect.height > 0 ? h / rect.height : 1;
-      const scale = target.ppm / basePpm;
-      const dRotDeg = target.rotDeg - baseRotDeg;
-      const targetRad = (target.rotDeg * Math.PI) / 180;
-      const du = (baseCx - target.cx) * target.ppm;
-      const dv = -(baseCy - target.cy) * target.ppm;
-      const c = Math.cos(targetRad);
-      const s = Math.sin(targetRad);
-      const txSvg = du * c - dv * s;
-      const tySvg = du * s + dv * c;
-      el.style.transform = `translate3d(${txSvg / cssScaleX}px, ${tySvg / cssScaleY}px, 0) rotate(${dRotDeg}deg) scale(${scale})`;
+      writeGpuTransform(el, target);
     });
   };
 
   const commitPendingGestureView = () => {
+    const hadPendingRaf = gestureRafRef.current !== null;
     if (gestureRafRef.current !== null) {
       window.cancelAnimationFrame(gestureRafRef.current);
       gestureRafRef.current = null;
@@ -1601,27 +1615,43 @@ export const SurveyPlanMap: React.FC<SurveyPlanMapProps> = ({
       }
       return;
     }
-    pendingViewRef.current = null;
     const changed =
       Math.abs(target.cx - centerRef.current.cx) > 1e-6 ||
       Math.abs(target.cy - centerRef.current.cy) > 1e-6 ||
       Math.abs(target.ppm - ppmRef.current) > 1e-6 ||
       Math.abs(target.rotDeg - rotRef.current) > 1e-4;
     if (changed) {
+      if (hadPendingRaf && svgTransformRef.current) {
+        writeGpuTransform(svgTransformRef.current, target);
+      }
+      pendingViewRef.current = null;
       centerRef.current = {cx: target.cx, cy: target.cy};
       ppmRef.current = target.ppm;
       rotRef.current = target.rotDeg;
       setCenter({cx: target.cx, cy: target.cy});
       setPixelsPerMeter(target.ppm);
       setMapRotationDeg(target.rotDeg);
-    } else if (svgTransformRef.current) {
-      svgTransformRef.current.style.transform = '';
+    } else {
+      pendingViewRef.current = null;
+      if (svgTransformRef.current) {
+        svgTransformRef.current.style.transform = '';
+      }
     }
   };
 
   useLayoutEffect(() => {
-    if (svgTransformRef.current && !pendingViewRef.current) {
-      svgTransformRef.current.style.transform = '';
+    renderedViewRef.current = {
+      cx: center.cx,
+      cy: center.cy,
+      ppm: pixelsPerMeter,
+      rotDeg: mapRotationDeg,
+    };
+    const el = svgTransformRef.current;
+    if (!el) return;
+    if (pendingViewRef.current) {
+      writeGpuTransform(el, pendingViewRef.current);
+    } else {
+      el.style.transform = '';
     }
   }, [center, pixelsPerMeter, mapRotationDeg]);
 
@@ -1697,17 +1727,15 @@ export const SurveyPlanMap: React.FC<SurveyPlanMapProps> = ({
       ppm: ppmRef.current,
       rotDeg: rotRef.current,
     };
+    refreshWrapRect();
     const dist = Math.hypot(p1.x - p0.x, p1.y - p0.y);
-    const angleRad = Math.atan2(p1.y - p0.y, p1.x - p0.x);
     const midClientX = (p0.x + p1.x) / 2;
     const midClientY = (p0.y + p1.y) / 2;
     const {sx, sy} = getSvgCoords(midClientX, midClientY);
     pinchStateRef.current = {
       dist: Math.max(8, dist),
       ppm: curView.ppm,
-      angleRad,
       rotDeg: curView.rotDeg,
-      twistActive: false,
       worldMid: worldFromScreenView(sx, sy, curView.cx, curView.cy, curView.ppm, curView.rotDeg),
     };
     isDrawingMemoRef.current = false;
@@ -1951,28 +1979,15 @@ export const SurveyPlanMap: React.FC<SurveyPlanMapProps> = ({
         const scale = dist / pinchStateRef.current.dist;
         const newPpm = Math.max(0.001, Math.min(120, pinchStateRef.current.ppm * scale));
 
-        const curAngle = Math.atan2(p1.y - p0.y, p1.x - p0.x);
-        let dAngleDeg = ((curAngle - pinchStateRef.current.angleRad) * 180) / Math.PI;
-        while (dAngleDeg > 180) dAngleDeg -= 360;
-        while (dAngleDeg < -180) dAngleDeg += 360;
-
-        if (!pinchStateRef.current.twistActive && Math.abs(dAngleDeg) > 4.5) {
-          pinchStateRef.current.twistActive = true;
-          if (autoRotateRef.current) {
-            setAutoRotateByHeading(false);
-          }
-          setOrientMode('manual');
-        }
-        const nextRotDeg = pinchStateRef.current.twistActive
-          ? pinchStateRef.current.rotDeg + dAngleDeg
-          : pinchStateRef.current.rotDeg;
+        // Lock orientation during two-finger pinch zoom (no twist rotation)
+        const nextRotDeg = pinchStateRef.current.rotDeg;
 
         const midClientX = (p0.x + p1.x) / 2;
         const midClientY = (p0.y + p1.y) / 2;
         const {sx, sy} = getSvgCoords(midClientX, midClientY);
         const wm = pinchStateRef.current.worldMid;
-        const dsx = sx - viewWidth / 2;
-        const dsy = sy - viewHeight / 2;
+        const dsx = sx - viewSizeRef.current.w / 2;
+        const dsy = sy - viewSizeRef.current.h / 2;
         const nextRad = (nextRotDeg * Math.PI) / 180;
         const c = Math.cos(nextRad);
         const s = Math.sin(nextRad);
@@ -1982,10 +1997,9 @@ export const SurveyPlanMap: React.FC<SurveyPlanMapProps> = ({
         const nextCy = wm.x + v / newPpm;
         applyGpuViewTransform(nextCx, nextCy, newPpm, nextRotDeg);
 
-        // Re-baseline only on extreme continuous zoom/pan/rotate so background tiles & crisp SVG refresh smoothly
-        const relScale = newPpm / ppmRef.current;
-        const relRot = Math.abs(nextRotDeg - rotRef.current);
-        if (relScale > 2.3 || relScale < 0.43 || relRot > 25) {
+        // Re-baseline only on extreme continuous zoom so background tiles & crisp SVG refresh smoothly
+        const relScale = newPpm / renderedViewRef.current.ppm;
+        if (relScale > 2.3 || relScale < 0.43) {
           commitPendingGestureView();
         }
         return;
@@ -2071,9 +2085,9 @@ export const SurveyPlanMap: React.FC<SurveyPlanMapProps> = ({
     const nextCy = pan.cy + dv / pan.ppm;
     applyGpuViewTransform(nextCx, nextCy, pan.ppm, pan.rotDeg);
 
-    const txPx = (centerRef.current.cx - nextCx) * pan.ppm;
-    const tyPx = -(centerRef.current.cy - nextCy) * pan.ppm;
-    if (Math.hypot(txPx, tyPx) > Math.max(viewWidth, viewHeight) * 0.65) {
+    const txPx = (renderedViewRef.current.cx - nextCx) * pan.ppm;
+    const tyPx = -(renderedViewRef.current.cy - nextCy) * pan.ppm;
+    if (Math.hypot(txPx, tyPx) > Math.max(viewSizeRef.current.w, viewSizeRef.current.h) * 0.65) {
       commitPendingGestureView();
     }
   };
@@ -2235,8 +2249,36 @@ export const SurveyPlanMap: React.FC<SurveyPlanMapProps> = ({
 
   const handleWheel = (e: React.WheelEvent<SVGSVGElement>) => {
     e.preventDefault();
+    refreshWrapRect();
     const factor = e.deltaY < 0 ? 1.18 : 0.85;
-    setPixelsPerMeter((p) => Math.max(0.001, Math.min(120, p * factor)));
+    const curView = pendingViewRef.current ?? {
+      cx: centerRef.current.cx,
+      cy: centerRef.current.cy,
+      ppm: ppmRef.current,
+      rotDeg: rotRef.current,
+    };
+    const nextPpm = Math.max(0.001, Math.min(120, curView.ppm * factor));
+    if (Math.abs(nextPpm - curView.ppm) < 1e-6) return;
+    if (gestureRafRef.current !== null) {
+      window.cancelAnimationFrame(gestureRafRef.current);
+      gestureRafRef.current = null;
+    }
+    pendingViewRef.current = null;
+    const {sx, sy} = getSvgCoords(e.clientX, e.clientY);
+    const wm = worldFromScreenView(sx, sy, curView.cx, curView.cy, curView.ppm, curView.rotDeg);
+    const dsx = sx - viewSizeRef.current.w / 2;
+    const dsy = sy - viewSizeRef.current.h / 2;
+    const rad = (curView.rotDeg * Math.PI) / 180;
+    const c = Math.cos(rad);
+    const s = Math.sin(rad);
+    const u = dsx * c + dsy * s;
+    const v = -dsx * s + dsy * c;
+    const nextCx = wm.y - u / nextPpm;
+    const nextCy = wm.x + v / nextPpm;
+    centerRef.current = {cx: nextCx, cy: nextCy};
+    ppmRef.current = nextPpm;
+    setCenter({cx: nextCx, cy: nextCy});
+    setPixelsPerMeter(nextPpm);
   };
 
   // Compute Web Mercator background tiles aligned to JGD2011 Plane Rectangular zone
@@ -2459,6 +2501,7 @@ export const SurveyPlanMap: React.FC<SurveyPlanMapProps> = ({
 
   useEffect(() => {
     if (orientMode !== 'ts_up' && orientMode !== 'mirror_up') return;
+    if (pinchStateRef.current) return;
     const deg = (targetOrientAzRad * 180) / Math.PI;
     const targetRot = normalizeSignedDeg(orientMode === 'ts_up' ? -deg : -(deg + 180));
     setMapRotationDeg((prev) =>

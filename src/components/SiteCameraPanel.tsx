@@ -47,10 +47,10 @@ function resizeDataUrl(
       const canvas = document.createElement('canvas');
       canvas.width = w;
       canvas.height = h;
-      const ctx = canvas.getContext('2d');
+      const ctx = canvas.getContext('2d', {alpha: false});
       if (ctx) {
         ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = 'high';
+        ctx.imageSmoothingQuality = 'medium';
         ctx.drawImage(img, 0, 0, w, h);
         const out = canvas.toDataURL('image/jpeg', jpegQuality);
         const bytes = Math.round((out.length * 3) / 4);
@@ -104,6 +104,9 @@ export const SiteCameraPanel: React.FC<SiteCameraPanelProps> = ({
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const captureCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const onAddPhotoRef = useRef(onAddPhoto);
+  onAddPhotoRef.current = onAddPhoto;
   const noticeTimerRef = useRef<number | null>(null);
 
   const showNotice = (text: string) => {
@@ -146,6 +149,30 @@ export const SiteCameraPanel: React.FC<SiteCameraPanelProps> = ({
       }
     }
   }, [preselectedPoint, autoOpenCapture]);
+
+  const requestLandscapeNow = () => {
+    if (!isLandscapePref) return;
+    TrimbleS5Driver.getAndroidBridge()?.setCameraLandscapeMode?.(true);
+    try {
+      const ori = window.screen?.orientation as
+        | (ScreenOrientation & {lock?: (o: string) => Promise<void>})
+        | undefined;
+      ori?.lock?.('landscape')?.catch(() => {});
+    } catch {
+      // ignore unsupported browser orientation lock
+    }
+  };
+
+  const openLiveCamera = () => {
+    requestLandscapeNow();
+    setLiveCameraOpen(true);
+  };
+
+  const enterFullscreenPreview = () => {
+    requestLandscapeNow();
+    setPreviewFullscreen(true);
+    setPreviewLandscapeLocked(true);
+  };
 
   const closePreview = () => {
     setPreviewFullscreen(false);
@@ -276,10 +303,12 @@ export const SiteCameraPanel: React.FC<SiteCameraPanelProps> = ({
     stopLiveStream();
 
     const openFastStream = async (): Promise<MediaStream> => {
+      const targetW = quality === 'light' ? 1280 : 1920;
+      const targetH = quality === 'light' ? 720 : 1080;
       const primary: MediaTrackConstraints = {
         facingMode: {ideal: facingMode},
-        width: {ideal: 1920},
-        height: {ideal: 1080},
+        width: {ideal: targetW},
+        height: {ideal: targetH},
       };
       try {
         return await navigator.mediaDevices.getUserMedia({video: primary, audio: false});
@@ -335,7 +364,7 @@ export const SiteCameraPanel: React.FC<SiteCameraPanelProps> = ({
       cancelled = true;
       stopLiveStream();
     };
-  }, [liveCameraOpen, facingMode]);
+  }, [liveCameraOpen, facingMode, quality]);
 
   const handleToggleCameraFacing = () => {
     if (switchingCamera) return;
@@ -363,7 +392,7 @@ export const SiteCameraPanel: React.FC<SiteCameraPanelProps> = ({
   const buildPhotoName = (stamp: string) =>
     targetPoint ? `${targetPoint.name}_${stamp}.jpg` : `SITE_${stamp}.jpg`;
 
-  // Instant direct video frame capture (<50ms) respecting configured photo orientation
+  // Instant direct video frame grab (<10ms) with off-main-thread JPEG encoding
   const handleCaptureLiveFrame = () => {
     if (capturingPhoto || switchingCamera) return;
     const video = videoRef.current;
@@ -377,71 +406,107 @@ export const SiteCameraPanel: React.FC<SiteCameraPanelProps> = ({
       // ignore
     }
 
-    try {
-      const vw = video.videoWidth;
-      const vh = video.videoHeight;
+    const vw = video.videoWidth;
+    const vh = video.videoHeight;
 
-      let sx = 0;
-      let sy = 0;
-      let sw = vw;
-      let sh = vh;
-      if (isLandscapePref) {
-        // Guarantee horizontal landscape framing (4:3) when browser stayed portrait
-        if (vh > vw) {
-          sw = vw;
-          sh = Math.max(1, Math.round((vw * 3) / 4));
-          sx = 0;
-          sy = Math.max(0, Math.round((vh - sh) / 2));
-        }
-      } else {
-        // Guarantee vertical portrait framing (3:4)
-        if (vw > vh) {
-          sh = vh;
-          sw = Math.max(1, Math.round((vh * 3) / 4));
-          sx = Math.max(0, Math.round((vw - sw) / 2));
-          sy = 0;
-        }
+    let sx = 0;
+    let sy = 0;
+    let sw = vw;
+    let sh = vh;
+    if (isLandscapePref) {
+      // Guarantee horizontal landscape framing (4:3) when browser stayed portrait
+      if (vh > vw) {
+        sw = vw;
+        sh = Math.max(1, Math.round((vw * 3) / 4));
+        sx = 0;
+        sy = Math.max(0, Math.round((vh - sh) / 2));
       }
-
-      const maxDim = quality === 'standard' ? 1920 : 1280;
-      const jpegQ = quality === 'standard' ? 0.86 : 0.80;
-      const scale = Math.min(1, maxDim / Math.max(sw, sh));
-      const outW = Math.max(1, Math.round(sw * scale));
-      const outH = Math.max(1, Math.round(sh * scale));
-
-      const canvas = document.createElement('canvas');
-      canvas.width = outW;
-      canvas.height = outH;
-      const ctx = canvas.getContext('2d');
-      if (ctx) {
-        ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = 'high';
-        ctx.drawImage(video, sx, sy, sw, sh, 0, 0, outW, outH);
+    } else {
+      // Guarantee vertical portrait framing (3:4)
+      if (vw > vh) {
+        sh = vh;
+        sw = Math.max(1, Math.round((vh * 3) / 4));
+        sx = Math.max(0, Math.round((vw - sw) / 2));
+        sy = 0;
       }
+    }
 
-      const outDataUrl = canvas.toDataURL('image/jpeg', jpegQ);
-      const outSizeKb = Math.max(10, Math.round((outDataUrl.length * 3) / 4 / 1024));
-      const now = new Date();
-      const stamp = now.toISOString().replace(/[-:T]/g, '').slice(0, 14);
+    const maxDim = quality === 'standard' ? 1920 : 1280;
+    const jpegQ = quality === 'standard' ? 0.84 : 0.78;
+    const scale = Math.min(1, maxDim / Math.max(sw, sh));
+    const outW = Math.max(1, Math.round(sw * scale));
+    const outH = Math.max(1, Math.round(sh * scale));
 
-      onAddPhoto({
-        id: `ph_${Date.now()}`,
-        name: buildPhotoName(stamp),
-        dataUrl: outDataUrl,
-        pointId: targetPoint?.id,
-        pointName: targetPoint?.name,
-        sizeKb: outSizeKb,
-        quality,
-        createdAt: now.toLocaleString('ja-JP', {hour12: false}),
+    const canvas = captureCanvasRef.current ?? document.createElement('canvas');
+    captureCanvasRef.current = canvas;
+    if (canvas.width !== outW) canvas.width = outW;
+    if (canvas.height !== outH) canvas.height = outH;
+    const ctx = canvas.getContext('2d', {alpha: false});
+    if (!ctx) {
+      setShutterFlash(false);
+      setCapturingPhoto(false);
+      return;
+    }
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'medium';
+    ctx.drawImage(video, sx, sy, sw, sh, 0, 0, outW, outH);
+
+    const now = new Date();
+    const stamp = now.toISOString().replace(/[-:T]/g, '').slice(0, 14);
+    const photoName = buildPhotoName(stamp);
+    const photoId = `ph_${Date.now()}`;
+    const snapPointId = targetPoint?.id;
+    const snapPointName = targetPoint?.name;
+    const snapQuality = quality;
+    const snapCreatedAt = now.toLocaleString('ja-JP', {hour12: false});
+
+    const finalizeSave = (dataUrl: string, sizeKb: number) => {
+      onAddPhotoRef.current({
+        id: photoId,
+        name: photoName,
+        dataUrl,
+        pointId: snapPointId,
+        pointName: snapPointName,
+        sizeKb,
+        quality: snapQuality,
+        createdAt: snapCreatedAt,
       });
       showNotice('写真を撮影して保存しました');
-      window.setTimeout(() => {
-        setShutterFlash(false);
-        setLiveCameraOpen(false);
-      }, 90);
-    } finally {
-      setCapturingPhoto(false);
+    };
+
+    // Encode JPEG asynchronously off the main thread when supported
+    if (typeof canvas.toBlob === 'function') {
+      canvas.toBlob(
+        (blob) => {
+          if (!blob) {
+            const fallbackUrl = canvas.toDataURL('image/jpeg', jpegQ);
+            const fallbackKb = Math.max(10, Math.round((fallbackUrl.length * 3) / 4 / 1024));
+            finalizeSave(fallbackUrl, fallbackKb);
+            return;
+          }
+          const reader = new FileReader();
+          reader.onload = () => {
+            if (typeof reader.result === 'string') {
+              finalizeSave(reader.result, Math.max(1, Math.round(blob.size / 1024)));
+            }
+          };
+          reader.readAsDataURL(blob);
+        },
+        'image/jpeg',
+        jpegQ
+      );
+    } else {
+      const outDataUrl = canvas.toDataURL('image/jpeg', jpegQ);
+      const outSizeKb = Math.max(10, Math.round((outDataUrl.length * 3) / 4 / 1024));
+      finalizeSave(outDataUrl, outSizeKb);
     }
+
+    // Close camera immediately after short shutter flash while JPEG finishes saving
+    window.setTimeout(() => {
+      setShutterFlash(false);
+      setCapturingPhoto(false);
+      setLiveCameraOpen(false);
+    }, 55);
   };
 
   const handleDownloadSinglePhoto = async (ph: JobPhoto) => {
@@ -713,7 +778,7 @@ export const SiteCameraPanel: React.FC<SiteCameraPanelProps> = ({
         </button>
         <button
           type="button"
-          onClick={() => setLiveCameraOpen(true)}
+          onClick={openLiveCamera}
           className="min-h-[46px] rounded-lg bg-[#FACC15] hover:bg-[#EAB308] border border-[#CA8A04] text-slate-950 font-extrabold flex items-center justify-center gap-1 whitespace-nowrap px-1"
         >
           <Camera className="w-4 h-4 shrink-0" />
@@ -801,12 +866,28 @@ export const SiteCameraPanel: React.FC<SiteCameraPanelProps> = ({
                       setStreamResolution(`${v.videoWidth}×${v.videoHeight}`);
                     }
                   }}
+                  onLoadedData={() => {
+                    const v = videoRef.current;
+                    if (v?.videoWidth && v?.videoHeight) {
+                      setVideoReady(true);
+                      setSwitchingCamera(false);
+                      setSwitchFreezeUrl(null);
+                    }
+                  }}
+                  onCanPlay={() => {
+                    const v = videoRef.current;
+                    if (v?.videoWidth && v?.videoHeight) {
+                      setVideoReady(true);
+                      setSwitchingCamera(false);
+                      setSwitchFreezeUrl(null);
+                    }
+                  }}
                   onPlaying={() => {
                     setVideoReady(true);
                     setSwitchingCamera(false);
                     setSwitchFreezeUrl(null);
                   }}
-                  className={`w-full h-full object-cover transition-opacity duration-200 ${
+                  className={`w-full h-full object-cover transition-opacity duration-75 ${
                     videoReady ? 'opacity-100' : 'opacity-0'
                   }`}
                 />
@@ -987,8 +1068,7 @@ export const SiteCameraPanel: React.FC<SiteCameraPanelProps> = ({
                 fullscreen={previewFullscreen}
                 onPhotoTap={() => {
                   if (!previewFullscreen) {
-                    setPreviewFullscreen(true);
-                    setPreviewLandscapeLocked(true);
+                    enterFullscreenPreview();
                   }
                 }}
                 stageClassName={
