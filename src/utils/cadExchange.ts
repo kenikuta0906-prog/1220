@@ -137,6 +137,8 @@ function pointLayerName(type: PointType): string {
       return 'SURVEY_CONTROL';
     case 'stakeout':
       return 'SURVEY_STAKEOUT';
+    case 'cross_section':
+      return 'CROSS_SECTION';
     default:
       return 'SURVEY_MEASURED';
   }
@@ -219,6 +221,7 @@ export function buildCadDocumentFromJob(
     control: layers.control,
     stakeout: layers.stakeout,
     measured: layers.measured,
+    cross_section: layers.crossSection,
   };
 
   const layerByLineStyle: Record<LineStyleType, Layer> = {
@@ -569,6 +572,7 @@ function inferPointTypeFromLayer(layerName: string, fallback: PointType): PointT
     return 'control';
   }
   if (u.includes('STAKE') || u.includes('測設') || u.includes('計画')) return 'stakeout';
+  if (u.includes('CROSS') || u.includes('横断') || u.includes('縦断')) return 'cross_section';
   if (u.includes('MEAS') || u.includes('現況') || u.includes('観測')) return 'measured';
   return fallback;
 }

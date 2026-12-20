@@ -210,6 +210,75 @@ function savePersistedMapOrient(orientMode: MapOrientMode, mapRotationDeg: numbe
   }
 }
 
+const MAP_VIEWPORT_STORAGE_KEY = 's5_plan_map_viewport_v1';
+let persistedMapViewportCache: {
+  zone: number;
+  cx: number;
+  cy: number;
+  ppm: number;
+} | null = null;
+let lastHandledFocusSeq = 0;
+let lastHandledFocusRequestSeq = 0;
+
+function loadPersistedMapViewport(
+  zone: number
+): {center: {cx: number; cy: number}; ppm: number} | null {
+  let raw = persistedMapViewportCache;
+  if (!raw) {
+    try {
+      const saved = window.localStorage.getItem(MAP_VIEWPORT_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved) as {
+          zone?: unknown;
+          cx?: unknown;
+          cy?: unknown;
+          ppm?: unknown;
+        };
+        if (
+          typeof parsed.zone === 'number' &&
+          typeof parsed.cx === 'number' &&
+          typeof parsed.cy === 'number' &&
+          typeof parsed.ppm === 'number' &&
+          Number.isFinite(parsed.cx) &&
+          Number.isFinite(parsed.cy) &&
+          Number.isFinite(parsed.ppm) &&
+          parsed.ppm >= 0.001 &&
+          parsed.ppm <= 120
+        ) {
+          raw = {
+            zone: parsed.zone,
+            cx: parsed.cx,
+            cy: parsed.cy,
+            ppm: parsed.ppm,
+          };
+          persistedMapViewportCache = raw;
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+  if (!raw || raw.zone !== zone) return null;
+  return {
+    center: {cx: raw.cx, cy: raw.cy},
+    ppm: raw.ppm,
+  };
+}
+
+function savePersistedMapViewport(zone: number, cx: number, cy: number, ppm: number): void {
+  if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(ppm)) return;
+  const safePpm = Math.max(0.001, Math.min(120, ppm));
+  persistedMapViewportCache = {zone, cx, cy, ppm: safePpm};
+  try {
+    window.localStorage.setItem(
+      MAP_VIEWPORT_STORAGE_KEY,
+      JSON.stringify(persistedMapViewportCache)
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
 function niceGridStep(targetMeters: number): number {
   const safe = Math.max(0.5, targetMeters);
   const exp = Math.floor(Math.log10(safe));
@@ -610,8 +679,25 @@ export const SurveyPlanMap: React.FC<SurveyPlanMapProps> = ({
     };
   };
 
-  const [center, setCenter] = useState<{cx: number; cy: number}>(() => computeInitialFit().center);
-  const [pixelsPerMeter, setPixelsPerMeter] = useState<number>(() => computeInitialFit().ppm);
+  const initialViewportRef = useRef<{
+    center: {cx: number; cy: number};
+    ppm: number;
+    hasPersisted: boolean;
+  } | null>(null);
+  if (!initialViewportRef.current) {
+    const saved = loadPersistedMapViewport(zone);
+    if (saved) {
+      initialViewportRef.current = {center: saved.center, ppm: saved.ppm, hasPersisted: true};
+    } else {
+      const fit = computeInitialFit();
+      initialViewportRef.current = {center: fit.center, ppm: fit.ppm, hasPersisted: false};
+    }
+  }
+  const hasPersistedViewportRef = useRef<boolean>(initialViewportRef.current.hasPersisted);
+  const [center, setCenter] = useState<{cx: number; cy: number}>(
+    initialViewportRef.current.center
+  );
+  const [pixelsPerMeter, setPixelsPerMeter] = useState<number>(initialViewportRef.current.ppm);
   const initialOrient = useMemo(() => loadPersistedMapOrient(), []);
   const [mapRotationDeg, setMapRotationDeg] = useState<number>(initialOrient.mapRotationDeg);
   const [orientMode, setOrientMode] = useState<MapOrientMode>(initialOrient.orientMode);
@@ -627,6 +713,28 @@ export const SurveyPlanMap: React.FC<SurveyPlanMapProps> = ({
   centerRef.current = center;
   const ppmRef = useRef(pixelsPerMeter);
   ppmRef.current = pixelsPerMeter;
+  const zoneRef = useRef(zone);
+  zoneRef.current = zone;
+  const skipFirstViewportSaveRef = useRef(!initialViewportRef.current.hasPersisted);
+  useEffect(() => {
+    if (skipFirstViewportSaveRef.current) {
+      skipFirstViewportSaveRef.current = false;
+      return;
+    }
+    savePersistedMapViewport(zone, center.cx, center.cy, pixelsPerMeter);
+  }, [zone, center.cx, center.cy, pixelsPerMeter]);
+  useEffect(() => {
+    return () => {
+      if (hasPersistedViewportRef.current) {
+        savePersistedMapViewport(
+          zoneRef.current,
+          centerRef.current.cx,
+          centerRef.current.cy,
+          ppmRef.current
+        );
+      }
+    };
+  }, []);
   const rotRef = useRef(mapRotationDeg);
   rotRef.current = mapRotationDeg;
   const autoRotateRef = useRef(autoRotateByHeading);
@@ -959,9 +1067,12 @@ export const SurveyPlanMap: React.FC<SurveyPlanMapProps> = ({
       );
       if (!hasMeasuredRef.current) {
         hasMeasuredRef.current = true;
-        const fit = computeInitialFit(w, h);
-        setCenter(fit.center);
-        setPixelsPerMeter(fit.ppm);
+        if (!hasPersistedViewportRef.current) {
+          const fit = computeInitialFit(w, h);
+          setCenter(fit.center);
+          setPixelsPerMeter(fit.ppm);
+          hasPersistedViewportRef.current = true;
+        }
       }
     };
     update();
@@ -982,18 +1093,24 @@ export const SurveyPlanMap: React.FC<SurveyPlanMapProps> = ({
     prevPtsCountRef.current = points.length;
     prevFirstPtRef.current = firstId;
 
-    if (focusSeq > 0 || changedCluster) {
+    const focusSeqBumped = focusSeq > lastHandledFocusSeq;
+    if (focusSeqBumped) {
+      lastHandledFocusSeq = focusSeq;
+    }
+
+    if (focusSeqBumped || changedCluster) {
       const fit = computeInitialFit();
       setCenter(fit.center);
       setPixelsPerMeter(fit.ppm);
+      hasPersistedViewportRef.current = true;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusSeq, points.length, points[0]?.id]);
 
-  const lastFocusRequestSeqRef = useRef<number>(0);
   useEffect(() => {
-    if (!focusRequest || focusRequest.seq === lastFocusRequestSeqRef.current) return;
-    lastFocusRequestSeqRef.current = focusRequest.seq;
+    if (!focusRequest || focusRequest.seq === lastHandledFocusRequestSeq) return;
+    lastHandledFocusRequestSeq = focusRequest.seq;
+    hasPersistedViewportRef.current = true;
     if (focusRequest.mode === 'station') {
       centerOnStation();
       setSelectedPtId(null);

@@ -1,6 +1,12 @@
 import type {CalcSettings} from '../utils/rounding';
 
-export type PointType = 'control' | 'station' | 'backsight' | 'measured' | 'stakeout';
+export type PointType =
+  | 'control'
+  | 'station'
+  | 'backsight'
+  | 'measured'
+  | 'cross_section'
+  | 'stakeout';
 
 export type EdmMode = 'STD' | 'TRK' | 'FSTD' | 'DR';
 

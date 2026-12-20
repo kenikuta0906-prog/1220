@@ -546,7 +546,7 @@ function collectApaRowsForStationGroup(
         ? job.points.filter((p) => !p.stationSessionId && !p.stationName)
         : [];
     for (const pt of candidatePts) {
-      if (pt.type !== 'measured') continue;
+      if (pt.type !== 'measured' && pt.type !== 'cross_section') continue;
       if (pt.name === st.stationName || seenTargetNames.has(pt.name)) continue;
       const inv = calcAzimuthAndDist(
         st.stationX,
@@ -1170,7 +1170,14 @@ export function parseCSV(text: string, importCfg?: Partial<ImportSettings>): Sur
     const z = !Number.isNaN(aZ) ? aZ : !Number.isNaN(baseZ) ? baseZ : 0;
 
     const rawType = cols[typeCol] as PointType | undefined;
-    const validTypes: PointType[] = ['control', 'station', 'backsight', 'measured', 'stakeout'];
+    const validTypes: PointType[] = [
+      'control',
+      'station',
+      'backsight',
+      'measured',
+      'cross_section',
+      'stakeout',
+    ];
     const type: PointType = rawType && validTypes.includes(rawType) ? rawType : defaultType;
 
     const noteBase = cols[noteCol] || '';

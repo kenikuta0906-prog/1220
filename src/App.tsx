@@ -617,12 +617,13 @@ export default function App() {
     () => loadSavedCrossSectionUi().mode
   );
   const [crossSectionSamples, setCrossSectionSamples] = useState<CrossSectionSample[]>([]);
-  const stakeoutPoints = useMemo(() => {
-    const excludedIds = new Set<string>();
+  const nonCrossData = useMemo(() => {
+    const excludedPtIds = new Set<string>();
+    const excludedObsIds = new Set<string>();
     const unlinkedSamples: Array<{name: string; x: number; y: number}> = [];
     const collectSample = (s: CrossSectionSample) => {
       if (s.pointId) {
-        excludedIds.add(s.pointId);
+        excludedPtIds.add(s.pointId);
       } else if (s.pointName && Number.isFinite(s.x) && Number.isFinite(s.y)) {
         unlinkedSamples.push({name: s.pointName, x: s.x, y: s.y});
       }
@@ -632,24 +633,30 @@ export default function App() {
     }
     for (const s of crossSectionSamples) collectSample(s);
     for (const obs of job.observations) {
-      if (obs.source === 'cross_section' && obs.pointId) {
-        excludedIds.add(obs.pointId);
+      if (obs.source === 'cross_section' || (obs.pointId && excludedPtIds.has(obs.pointId))) {
+        excludedObsIds.add(obs.id);
+        if (obs.pointId) excludedPtIds.add(obs.pointId);
       }
     }
-    return visiblePoints.filter((p) => {
-      if (p.source === 'cross_section') return false;
-      if (excludedIds.has(p.id)) return false;
+    const isCrossPt = (p: SurveyPoint) => {
+      if (p.type === 'cross_section' || p.source === 'cross_section') return true;
+      if (excludedPtIds.has(p.id)) return true;
       if (
         p.type === 'measured' &&
         unlinkedSamples.some(
           (s) => s.name === p.name && Math.hypot(p.x - s.x, p.y - s.y) < 0.005
         )
       ) {
-        return false;
+        return true;
       }
-      return true;
-    });
+      return false;
+    };
+    return {
+      points: visiblePoints.filter((p) => !isCrossPt(p)),
+      observations: job.observations.filter((o) => !excludedObsIds.has(o.id)),
+    };
   }, [visiblePoints, job.crossSections, job.observations, crossSectionSamples]);
+  const stakeoutPoints = nonCrossData.points;
   const [pendingCrossSectionOverlap, setPendingCrossSectionOverlap] = useState<{
     stationSessionId?: string;
     stationName: string;
@@ -3218,7 +3225,7 @@ export default function App() {
           y: fy,
           z: fz,
           code: params.code,
-          type: 'measured',
+          type: obsSource === 'cross_section' ? 'cross_section' : 'measured',
           createdAt: new Date().toISOString(),
           stationSessionId: job.station.sessionId,
           stationName: job.station.stationName,
@@ -3440,7 +3447,7 @@ export default function App() {
               ? applyRule(finalZ, calcSave.height, calcSave)
               : Number(finalZ.toFixed(4)),
           code: params.code,
-          type: 'measured',
+          type: obsSource === 'cross_section' ? 'cross_section' : 'measured',
           createdAt: new Date().toISOString(),
           stationSessionId: job.station.sessionId,
           stationName: job.station.stationName,
@@ -4468,7 +4475,7 @@ export default function App() {
   const tiltToleranceSec = settings.tiltToleranceSec ?? 30;
   const tiltErrorActive = isTiltExceeded(telemetry, tiltToleranceSec, connectionMode);
   const tiltMagSec = Math.hypot(telemetry.tiltXSec, telemetry.tiltYSec);
-  const recentMeasured = visiblePoints.filter((p) => p.type === 'measured').slice(-6).reverse();
+  const recentMeasured = nonCrossData.points.filter((p) => p.type === 'measured').slice(-6).reverse();
 
   const handleMoveStationToPoint = useCallback(
     (pt: SurveyPoint) => {
@@ -4481,7 +4488,9 @@ export default function App() {
         const fallbackBs =
           prevStPt && prevStPt.id !== pt.id
             ? prevStPt
-            : job.points.find((p) => p.id !== pt.id && p.type !== 'measured') ??
+            : job.points.find(
+                (p) => p.id !== pt.id && p.type !== 'measured' && p.type !== 'cross_section'
+              ) ??
               job.points.find((p) => p.id !== pt.id);
 
         updateActiveJob((prev) => ({
@@ -4821,7 +4830,9 @@ export default function App() {
         const fallbackBs =
           prevStPt && prevStPt.id !== saved.id
             ? prevStPt
-            : job.points.find((p) => p.id !== saved.id && p.type !== 'measured') ??
+            : job.points.find(
+                (p) => p.id !== saved.id && p.type !== 'measured' && p.type !== 'cross_section'
+              ) ??
               job.points.find((p) => p.id !== saved.id);
 
         updateActiveJob((prev) => ({
@@ -5327,7 +5338,7 @@ export default function App() {
         {activeTab === 'observe' && (
           <MeasureTopoPanel
             jobName={job.name}
-            points={visiblePoints}
+            points={nonCrossData.points}
             allPointsForNaming={job.points}
             totalPointCount={job.points.length}
             hiddenPointCount={hiddenPointCount}
@@ -5345,7 +5356,7 @@ export default function App() {
             htUnset={htUnset}
             nextPointName={nextPointName}
             recentPoints={recentMeasured}
-            observations={job.observations}
+            observations={nonCrossData.observations}
             coordDecimals={settings.coordDecimals}
             defaultTwoFace={settings.defaultTwoFace}
             twoFaceToleranceSec={settings.twoFaceToleranceSec}
@@ -5448,9 +5459,11 @@ export default function App() {
 
         {activeTab === 'fieldbook' && (
           <ElectronicFieldbookPanel
-            points={visiblePoints}
+            jobId={job.id}
+            points={nonCrossData.points}
             lines={job.lines}
             station={job.station}
+            stationHistory={job.stationHistory ?? []}
             telemetry={telemetry}
             simPrism={simPrism}
             rounds={job.rounds ?? []}
@@ -5496,7 +5509,7 @@ export default function App() {
             onPreviewSinglePoint={handlePreviewMeasure}
             onStoreSinglePoint={handleMeasureAndStore}
             onMoveSimPrism={(x, y) => driverRef.current?.moveSimPrism(x, y)}
-            observations={job.observations}
+            observations={nonCrossData.observations}
             onTurnToPoint={handleTurnToPoint}
             onCancelMeasure={handleCancelMeasure}
             verifyBacksight={activeVerifyBacksight}

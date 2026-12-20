@@ -179,6 +179,8 @@ function getPointTypeLabel(type: SurveyPoint['type']): {label: string; cls: stri
       return {label: '基準', cls: 'bg-emerald-50 border-emerald-300 text-emerald-800'};
     case 'backsight':
       return {label: '後方', cls: 'bg-slate-100 border-slate-300 text-slate-700'};
+    case 'cross_section':
+      return {label: '横断', cls: 'bg-orange-50 border-orange-300 text-orange-800'};
     default:
       return {label: '観測', cls: 'bg-sky-50 border-sky-300 text-sky-800'};
   }

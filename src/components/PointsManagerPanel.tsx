@@ -374,6 +374,8 @@ export const PointsManagerPanel: React.FC<PointsManagerPanelProps> = ({
         return '測設点';
       case 'measured':
         return '観測点';
+      case 'cross_section':
+        return '横断点';
     }
   };
 
@@ -464,6 +466,7 @@ export const PointsManagerPanel: React.FC<PointsManagerPanelProps> = ({
     const csPts: SurveyPoint[] = [];
     for (const p of job.points) {
       const isCross =
+        p.type === 'cross_section' ||
         p.source === 'cross_section' ||
         csPtIds.has(p.id) ||
         (p.type === 'measured' &&
@@ -541,12 +544,14 @@ export const PointsManagerPanel: React.FC<PointsManagerPanelProps> = ({
       backsight: 0,
       stakeout: 0,
       measured: 0,
+      cross_section: 0,
     };
     for (const p of job.points) {
-      counts[p.type] = (counts[p.type] ?? 0) + 1;
+      const effType: PointType = crossPointIdSet.has(p.id) ? 'cross_section' : p.type;
+      counts[effType] = (counts[effType] ?? 0) + 1;
     }
     return counts;
-  }, [job.points]);
+  }, [job.points, crossPointIdSet]);
 
   const effectiveFilterType: 'all' | PointType =
     filterType !== 'all' && (pointTypeCounts[filterType] ?? 0) === 0 ? 'all' : filterType;
@@ -699,7 +704,8 @@ export const PointsManagerPanel: React.FC<PointsManagerPanelProps> = ({
       if (hideHashPoints && (pt.name.includes('#') || pt.name.includes('＃'))) return false;
       if (effectiveVisibilityFilter === 'visible' && hiddenIdSet.has(pt.id)) return false;
       if (effectiveVisibilityFilter === 'hidden' && !hiddenIdSet.has(pt.id)) return false;
-      if (effectiveFilterType !== 'all' && pt.type !== effectiveFilterType) return false;
+      const effType: PointType = crossPointIdSet.has(pt.id) ? 'cross_section' : pt.type;
+      if (effectiveFilterType !== 'all' && effType !== effectiveFilterType) return false;
       if (activeStationPointIds && !activeStationPointIds.has(pt.id)) return false;
       if (prefixFilter.trim() && !matchPointPrefixStrict(pt.name, prefixFilter)) return false;
       if (searchText.trim()) {
@@ -1215,6 +1221,7 @@ export const PointsManagerPanel: React.FC<PointsManagerPanelProps> = ({
                           {id: 'backsight', label: '後視点'},
                           {id: 'stakeout', label: '測設点'},
                           {id: 'measured', label: '観測点'},
+                          {id: 'cross_section', label: '横断点'},
                         ] as const
                       ).filter((f) => pointTypeCounts[f.id] > 0);
                       if (activeTypes.length < 2) return null;
@@ -1310,6 +1317,7 @@ export const PointsManagerPanel: React.FC<PointsManagerPanelProps> = ({
                         <option value="stakeout">測設点</option>
                         <option value="control">基準点</option>
                         <option value="measured">観測点</option>
+                        <option value="cross_section">横断点</option>
                       </select>
                       <input
                         type="number"
@@ -1465,6 +1473,7 @@ export const PointsManagerPanel: React.FC<PointsManagerPanelProps> = ({
                               <option value="control">基準点</option>
                               <option value="stakeout">測設点</option>
                               <option value="measured">観測点</option>
+                              <option value="cross_section">横断点</option>
                             </select>
                             <input
                               type="number"
@@ -1563,8 +1572,16 @@ export const PointsManagerPanel: React.FC<PointsManagerPanelProps> = ({
                                           非表示
                                         </span>
                                       )}
-                                      <span className="text-[9px] sm:text-[10px] px-1 sm:px-1.5 py-0 rounded bg-slate-100 text-slate-700 border border-slate-200 font-bold shrink-0 leading-tight">
-                                        {typeLabel(pt.type)}
+                                      <span
+                                        className={`text-[9px] sm:text-[10px] px-1 sm:px-1.5 py-0 rounded border font-bold shrink-0 leading-tight ${
+                                          crossPointIdSet.has(pt.id) || pt.type === 'cross_section'
+                                            ? 'bg-orange-50 text-orange-800 border-orange-300'
+                                            : 'bg-slate-100 text-slate-700 border-slate-200'
+                                        }`}
+                                      >
+                                        {typeLabel(
+                                          crossPointIdSet.has(pt.id) ? 'cross_section' : pt.type
+                                        )}
                                       </span>
                                       {pt.code && (
                                         <span className="text-[9.5px] sm:text-[10.5px] font-normal text-slate-500 truncate min-w-0 leading-tight">
@@ -1703,7 +1720,9 @@ export const PointsManagerPanel: React.FC<PointsManagerPanelProps> = ({
                                         setEditY(String(pt.y));
                                         setEditZ(String(pt.z));
                                         setEditCode(pt.code);
-                                        setEditType(pt.type);
+                                        setEditType(
+                                          crossPointIdSet.has(pt.id) ? 'cross_section' : pt.type
+                                        );
                                       }}
                                       className="h-7 flex-1 min-w-fit px-1.5 sm:px-2 rounded bg-slate-100 border border-slate-200 text-slate-700 text-[10px] sm:text-[10.5px] font-bold flex items-center justify-center gap-0.5 sm:gap-1 whitespace-nowrap shrink-0"
                                     >
@@ -3062,7 +3081,9 @@ export const PointsManagerPanel: React.FC<PointsManagerPanelProps> = ({
                   {detailPoint.name}
                 </span>
                 <span className="ml-2 text-xs font-bold text-slate-500">
-                  {typeLabel(detailPoint.type)}
+                  {typeLabel(
+                    crossPointIdSet.has(detailPoint.id) ? 'cross_section' : detailPoint.type
+                  )}
                 </span>
               </div>
               <button

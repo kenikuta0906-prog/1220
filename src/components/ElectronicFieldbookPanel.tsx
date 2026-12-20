@@ -2,6 +2,8 @@ import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Compass,
   Crosshair,
   Minus,
@@ -31,7 +33,8 @@ import {
   signedAngleDiffRad,
 } from '../utils/surveyMath';
 import {PreviewMeasureResult, VerifyBacksightInfo} from './MeasureTopoPanel';
-import {applyRule, fmtDist, getActiveCalc} from '../utils/rounding';
+import {applyRule, fmtCoord, fmtDist, fmtHeight, getActiveCalc} from '../utils/rounding';
+import {buildStationGroups, formatStationChipLabel} from '../utils/stationGroups';
 import {SurveyPlanMap} from './SurveyPlanMap';
 import {
   IconMoveStationIllust,
@@ -65,10 +68,23 @@ function formatKnownPointNameWithHash(name: string): string {
   return trimmed.endsWith('#') ? trimmed : `${trimmed}#`;
 }
 
+function readRoundDraftEntries(key: string): RoundObservationEntry[] {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 interface ElectronicFieldbookPanelProps {
+  jobId?: string;
   points: SurveyPoint[];
   lines: SurveyLine[];
   station: StationSetup;
+  stationHistory?: StationSetup[];
   telemetry: S5Telemetry;
   simPrism: {x: number; y: number; z: number};
   rounds: RoundObservationRecord[];
@@ -133,9 +149,11 @@ const GRADE_ROUND_COUNTS: Record<GradeType, number> = {
 };
 
 export const ElectronicFieldbookPanel: React.FC<ElectronicFieldbookPanelProps> = ({
+  jobId,
   points,
   lines,
   station,
+  stationHistory = [],
   telemetry,
   simPrism,
   rounds,
@@ -208,7 +226,61 @@ export const ElectronicFieldbookPanel: React.FC<ElectronicFieldbookPanelProps> =
   const [decrementName, setDecrementName] = useState<boolean>(false);
   const [roundStepTiming, setRoundStepTiming] = useState<'complete' | 'every'>('complete');
   const [showTargetModal, setShowTargetModal] = useState(false);
-  const [currentEntries, setCurrentEntries] = useState<RoundObservationEntry[]>([]);
+  const draftStorageKey = jobId
+    ? `s5_fieldbook_round_draft_${jobId}`
+    : 's5_fieldbook_round_draft_default';
+  const [currentEntries, setCurrentEntries] = useState<RoundObservationEntry[]>(() =>
+    readRoundDraftEntries(draftStorageKey)
+  );
+  const [expandedSavedRoundId, setExpandedSavedRoundId] = useState<string | null>(null);
+  const [stationFilterKey, setStationFilterKey] = useState<string>('all');
+  const [collapsedStationKeys, setCollapsedStationKeys] = useState<string[]>([]);
+  const toggleStationCollapse = (key: string) => {
+    setCollapsedStationKeys((prev) =>
+      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
+    );
+  };
+  const regularObservations = useMemo(
+    () => observations.filter((o) => o.source !== 'cross_section'),
+    [observations]
+  );
+  const stationGroups = useMemo(
+    () =>
+      buildStationGroups({
+        station,
+        stationHistory,
+        observations: regularObservations,
+        rounds,
+      }),
+    [station, stationHistory, regularObservations, rounds]
+  );
+  const obsStationGroups = useMemo(
+    () =>
+      stationGroups.filter((g) =>
+        obsMode === 'round' ? g.rounds.length > 0 : g.observations.length > 0
+      ),
+    [stationGroups, obsMode]
+  );
+  const activeStationFilterKey = obsStationGroups.some((g) => g.key === stationFilterKey)
+    ? stationFilterKey
+    : 'all';
+  const prevDraftKeyRef = useRef(draftStorageKey);
+  useEffect(() => {
+    if (prevDraftKeyRef.current !== draftStorageKey) {
+      prevDraftKeyRef.current = draftStorageKey;
+      setCurrentEntries(readRoundDraftEntries(draftStorageKey));
+      return;
+    }
+    try {
+      if (currentEntries.length === 0) {
+        localStorage.removeItem(draftStorageKey);
+      } else {
+        localStorage.setItem(draftStorageKey, JSON.stringify(currentEntries));
+      }
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [currentEntries, draftStorageKey]);
   const [pendingEntry, setPendingEntry] = useState<{
     entry: RoundObservationEntry;
     mode: 'confirm' | 'auto1s';
@@ -423,8 +495,9 @@ export const ElectronicFieldbookPanel: React.FC<ElectronicFieldbookPanelProps> =
           });
           if (obsAbortEpochRef.current !== startEpoch) return;
           if (!stored) {
+            const latestTel = getLatestTelemetry?.() ?? telemetryRef.current;
             setNotice(
-              `測距エラー: ${telemetry.lastMeasureError || telemetry.lastWarning || '記録できませんでした'}`
+              `測距エラー: ${latestTel.lastMeasureError || latestTel.lastWarning || '記録できませんでした'}`
             );
             return;
           }
@@ -435,6 +508,7 @@ export const ElectronicFieldbookPanel: React.FC<ElectronicFieldbookPanelProps> =
             stored.z
           );
           const nextName = advanceTargetNameAfterSingle(resolvedName);
+          const latestTel = getLatestTelemetry?.() ?? telemetryRef.current;
           setSingleResultModal({
             preview: {
               pointName: stored.targetName,
@@ -442,7 +516,7 @@ export const ElectronicFieldbookPanel: React.FC<ElectronicFieldbookPanelProps> =
               vaRad: stored.vaRad,
               sd: stored.sd,
               hd: stored.hd,
-              meas1: telemetry,
+              meas1: latestTel,
             },
             mode: 'auto1s',
           });
@@ -660,7 +734,10 @@ export const ElectronicFieldbookPanel: React.FC<ElectronicFieldbookPanelProps> =
     });
     setSingleResultModal(null);
     if (!stored) {
-      setNotice('記録に失敗しました');
+      const latestTel = getLatestTelemetry?.() ?? telemetryRef.current;
+      setNotice(
+        `測距エラー: ${latestTel.lastMeasureError || latestTel.lastWarning || '記録に失敗しました'}`
+      );
       return;
     }
     const verifyRes = formatVerifyResidualFromCoord(
@@ -1067,7 +1144,7 @@ export const ElectronicFieldbookPanel: React.FC<ElectronicFieldbookPanelProps> =
             <SurveyPlanMap
               points={points}
               lines={lines}
-              observations={observations}
+              observations={regularObservations}
               station={station}
               telemetry={telemetry}
               simPrism={simPrism}
@@ -1098,42 +1175,309 @@ export const ElectronicFieldbookPanel: React.FC<ElectronicFieldbookPanelProps> =
         </div>
       ) : viewMode === 'book' ? (
         <div className="flex-1 overflow-y-auto p-3 space-y-2.5 text-xs">
-          {currentEntries.length === 0 ? (
-            <div className="rounded-xl bg-white border border-slate-200 px-3 py-5 text-center text-[11px] sm:text-xs text-slate-500 whitespace-nowrap truncate">
-              対回観測データなし（下部「観測」で記録）
-            </div>
-          ) : (
-            <>
-              <div className="rounded-xl bg-white border border-slate-200 divide-y divide-slate-200 shadow-2xs">
-                {currentEntries.map((e, i) => (
-                  <div key={`${e.targetName}_${i}`} className="p-2.5 font-mono space-y-0.5">
-                    <div className="flex justify-between font-bold text-slate-900">
-                      <span>
-                        {e.targetName} (第{e.roundNumber}対回)
-                      </span>
-                      <span
-                        className={
-                          e.dHzSec > twoFaceToleranceSec ? 'text-red-600' : 'text-emerald-600'
-                        }
-                      >
-                        較差 {e.dHzSec}″ / {e.dHdMm}mm
-                      </span>
-                    </div>
-                    <div className="text-[11px] text-slate-600">
-                      平均HA {formatDMS(e.meanHaRad)} · VA {formatDMS(e.meanVaRad)} · SD{' '}
-                      {fmtDist(e.meanSd)}m
-                    </div>
-                  </div>
-                ))}
-              </div>
+          {obsStationGroups.length > 0 && (
+            <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
               <button
                 type="button"
-                onClick={handleCommitRoundBook}
-                className="w-full min-h-[44px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
+                onClick={() => setStationFilterKey('all')}
+                className={`min-h-[28px] px-2.5 rounded-md text-[10.5px] font-bold whitespace-nowrap border shrink-0 ${
+                  activeStationFilterKey === 'all'
+                    ? 'bg-[#FACC15] border-[#CA8A04] text-slate-950 font-extrabold'
+                    : 'bg-white border-slate-200 text-slate-700'
+                }`}
               >
-                対回野帳を確定保存 ({currentEntries.length}件)
+                全器械点 ({obsMode === 'round' ? rounds.length : regularObservations.length})
               </button>
-            </>
+              {obsStationGroups.map((g) => {
+                const count = obsMode === 'round' ? g.rounds.length : g.observations.length;
+                return (
+                  <button
+                    key={g.key}
+                    type="button"
+                    onClick={() => setStationFilterKey(g.key)}
+                    className={`min-h-[28px] px-2 rounded-md text-[10.5px] font-bold whitespace-nowrap border flex items-center gap-1 shrink-0 ${
+                      activeStationFilterKey === g.key
+                        ? 'bg-[#FACC15] border-[#CA8A04] text-slate-950 font-extrabold'
+                        : 'bg-white border-slate-200 text-slate-700'
+                    }`}
+                  >
+                    {g.isCurrent && (
+                      <span className="px-1 rounded bg-emerald-600 text-white text-[9px] font-extrabold leading-tight">
+                        現
+                      </span>
+                    )}
+                    <span className="font-mono">{formatStationChipLabel(g)}</span>
+                    <span className="text-[10px] opacity-80">({count})</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {obsMode === 'single' ? (
+            (() => {
+              const groupsToShow =
+                activeStationFilterKey === 'all'
+                  ? obsStationGroups
+                  : obsStationGroups.filter((g) => g.key === activeStationFilterKey);
+              return (
+                <>
+                  {currentEntries.length > 0 && (
+                    <div className="rounded-xl bg-amber-50 border border-amber-300 px-3 py-2 flex items-center justify-between gap-2">
+                      <span className="font-bold text-amber-950 truncate">
+                        未保存の対回観測が {currentEntries.length}件 あります
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setObsMode('round')}
+                        className="px-2.5 py-1 rounded-lg bg-[#FACC15] border border-[#CA8A04] text-slate-950 text-[11px] font-extrabold shrink-0"
+                      >
+                        対回を表示
+                      </button>
+                    </div>
+                  )}
+                  {groupsToShow.length === 0 ? (
+                    <div className="rounded-xl bg-white border border-slate-200 px-3 py-5 text-center text-[11px] sm:text-xs text-slate-500">
+                      単回観測データなし（下部「観測」で記録）
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {groupsToShow.map((grp) => {
+                        const isCollapsed = collapsedStationKeys.includes(grp.key);
+                        return (
+                          <div
+                            key={grp.key}
+                            className="rounded-xl bg-white border border-slate-300 overflow-hidden shadow-2xs"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => toggleStationCollapse(grp.key)}
+                              className="w-full px-2.5 py-1.5 bg-[#FEFCE8] border-b border-amber-200 flex items-center justify-between gap-2 text-left"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5 font-extrabold text-slate-950 text-xs">
+                                  {isCollapsed ? (
+                                    <ChevronDown className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+                                  ) : (
+                                    <ChevronUp className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+                                  )}
+                                  <span className="font-mono truncate">
+                                    器械点: {grp.stationName}
+                                  </span>
+                                  {grp.isCurrent && (
+                                    <span className="px-1.5 py-0.2 rounded bg-emerald-100 border border-emerald-300 text-emerald-900 text-[9.5px] font-extrabold shrink-0">
+                                      現
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[10px] font-mono text-slate-600 mt-0.5 pl-5 truncate">
+                                  後視点: {grp.backsightName || '未設定'}
+                                  {grp.stationSetup
+                                    ? ` · HI ${
+                                        grp.stationSetup.hiUnset
+                                          ? '設定なし'
+                                          : `${fmtHeight(grp.stationSetup.hi)}m`
+                                      }`
+                                    : ''}
+                                </div>
+                              </div>
+                              <span className="px-1.5 py-0.5 rounded bg-white border border-amber-300 font-mono text-[10.5px] font-extrabold text-amber-900 shrink-0">
+                                {grp.observations.length}件
+                              </span>
+                            </button>
+                            {!isCollapsed && (
+                              <div className="divide-y divide-slate-200">
+                                {grp.observations.map((o) => (
+                                  <div key={o.id} className="p-2.5 font-mono space-y-0.5">
+                                    <div className="flex flex-wrap items-center justify-between gap-1 font-bold text-slate-900">
+                                      <span>
+                                        {o.targetName} [F{o.face} / {o.code || '観測'}]
+                                      </span>
+                                      <span className="text-[10.5px] text-slate-400 font-normal">
+                                        {o.timestamp}
+                                      </span>
+                                    </div>
+                                    <div className="text-[11px] text-slate-600">
+                                      HA {formatDMS(normalizeRad(o.haRad))} · VA{' '}
+                                      {formatDMS(normalizeRad(o.vaRad))} · SD {fmtDist(o.sd)}m · HT{' '}
+                                      {o.htUnset ? '設定なし' : `${fmtHeight(o.ht)}m`}
+                                    </div>
+                                    <div className="text-[11px] text-[#B45309]">
+                                      HD {fmtDist(o.hd)}m · X {fmtCoord(o.x)} · Y {fmtCoord(o.y)} · Z{' '}
+                                      {fmtHeight(o.z)}
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </>
+              );
+            })()
+          ) : (
+            (() => {
+              const groupsToShow =
+                activeStationFilterKey === 'all'
+                  ? obsStationGroups
+                  : obsStationGroups.filter((g) => g.key === activeStationFilterKey);
+              return (
+                <>
+                  {currentEntries.length > 0 && (
+                    <>
+                      <div className="text-[11px] font-bold text-amber-900 px-0.5">
+                        未保存の対回観測 ({currentEntries.length}件)
+                      </div>
+                      <div className="rounded-xl bg-white border border-amber-300 divide-y divide-slate-200 shadow-2xs">
+                        {currentEntries.map((e, i) => (
+                          <div key={`${e.targetName}_${i}`} className="p-2.5 font-mono space-y-0.5">
+                            <div className="flex justify-between font-bold text-slate-900">
+                              <span>
+                                {e.targetName} (第{e.roundNumber}対回)
+                              </span>
+                              <span
+                                className={
+                                  e.dHzSec > twoFaceToleranceSec
+                                    ? 'text-red-600'
+                                    : 'text-emerald-600'
+                                }
+                              >
+                                較差 {e.dHzSec}″ / {e.dHdMm}mm
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate-600">
+                              平均HA {formatDMS(e.meanHaRad)} · VA {formatDMS(e.meanVaRad)} · SD{' '}
+                              {fmtDist(e.meanSd)}m
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleCommitRoundBook}
+                        className="w-full min-h-[44px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
+                      >
+                        対回野帳を確定保存 ({currentEntries.length}件)
+                      </button>
+                    </>
+                  )}
+
+                  {groupsToShow.length > 0 && (
+                    <div className="space-y-2">
+                      {groupsToShow.map((grp) => {
+                        const isCollapsed = collapsedStationKeys.includes(grp.key);
+                        return (
+                          <div
+                            key={grp.key}
+                            className="rounded-xl bg-white border border-slate-300 overflow-hidden shadow-2xs"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => toggleStationCollapse(grp.key)}
+                              className="w-full px-2.5 py-1.5 bg-[#FEFCE8] border-b border-amber-200 flex items-center justify-between gap-2 text-left"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5 font-extrabold text-slate-950 text-xs">
+                                  {isCollapsed ? (
+                                    <ChevronDown className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+                                  ) : (
+                                    <ChevronUp className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+                                  )}
+                                  <span className="font-mono truncate">
+                                    器械点: {grp.stationName}
+                                  </span>
+                                  {grp.isCurrent && (
+                                    <span className="px-1.5 py-0.2 rounded bg-emerald-100 border border-emerald-300 text-emerald-900 text-[9.5px] font-extrabold shrink-0">
+                                      現
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[10px] font-mono text-slate-600 mt-0.5 pl-5 truncate">
+                                  後視点: {grp.backsightName || '未設定'}
+                                </div>
+                              </div>
+                              <span className="px-1.5 py-0.5 rounded bg-white border border-amber-300 font-mono text-[10.5px] font-extrabold text-amber-900 shrink-0">
+                                {grp.rounds.length}件
+                              </span>
+                            </button>
+                            {!isCollapsed && (
+                              <div className="divide-y divide-slate-200">
+                                {grp.rounds.map((r) => {
+                                  const expanded = expandedSavedRoundId === r.id;
+                                  return (
+                                    <div key={r.id} className="p-2.5 space-y-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setExpandedSavedRoundId(expanded ? null : r.id)
+                                        }
+                                        className="w-full flex items-center justify-between gap-2 text-left"
+                                      >
+                                        <div className="min-w-0">
+                                          <div className="font-bold text-slate-900 truncate">
+                                            {r.grade} ({r.roundCount}対回)
+                                          </div>
+                                          <div className="text-[11px] font-mono text-[#92400E]">
+                                            {r.entries.length}方向 · {r.createdAt}
+                                          </div>
+                                        </div>
+                                        {expanded ? (
+                                          <ChevronUp className="w-4 h-4 text-slate-500 shrink-0" />
+                                        ) : (
+                                          <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" />
+                                        )}
+                                      </button>
+                                      {expanded && (
+                                        <div className="pt-1 border-t border-slate-100 divide-y divide-slate-100 font-mono text-[11px]">
+                                          {r.entries.map((e, i) => (
+                                            <div
+                                              key={`${r.id}_${e.targetName}_${i}`}
+                                              className="py-1 space-y-0.5"
+                                            >
+                                              <div className="flex justify-between font-bold text-slate-900">
+                                                <span>
+                                                  {e.targetName} (第{e.roundNumber}対回)
+                                                </span>
+                                                <span
+                                                  className={
+                                                    e.dHzSec > twoFaceToleranceSec
+                                                      ? 'text-red-600'
+                                                      : 'text-emerald-600'
+                                                  }
+                                                >
+                                                  較差 {e.dHzSec}″ / {e.dHdMm}mm
+                                                </span>
+                                              </div>
+                                              <div className="text-slate-600">
+                                                平均HA {formatDMS(e.meanHaRad)} · VA{' '}
+                                                {formatDMS(e.meanVaRad)} · SD {fmtDist(e.meanSd)}m
+                                              </div>
+                                            </div>
+                                          ))}
+                                        </div>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {currentEntries.length === 0 && groupsToShow.length === 0 && (
+                    <div className="rounded-xl bg-white border border-slate-200 px-3 py-5 text-center text-[11px] sm:text-xs text-slate-500">
+                      対回観測データなし（下部「観測」で記録）
+                    </div>
+                  )}
+                </>
+              );
+            })()
           )}
         </div>
       ) : (

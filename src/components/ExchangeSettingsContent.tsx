@@ -623,6 +623,7 @@ export const ExchangeSettingsContent: React.FC<ExchangeSettingsContentProps> = (
                   <option value="control">基準点</option>
                   <option value="stakeout">測設点</option>
                   <option value="measured">観測点</option>
+                  <option value="cross_section">横断点</option>
                 </select>
               </div>
               <div>
