@@ -2691,16 +2691,16 @@ export const SurveyPlanMap: React.FC<SurveyPlanMapProps> = ({
 
       const markerR =
         isHighlightedSt || isHighlightedBs
-          ? 16
+          ? 11.5
           : isStakeoutTarget
-          ? 16
+          ? 11.5
           : activeOrderNum > 0
-          ? 14
-          : isLastObserved
-          ? 12.5
-          : isStation
           ? 10.5
-          : 7.5;
+          : isLastObserved
+          ? 9
+          : isStation
+          ? 7.5
+          : 4.5;
 
       markerObstacles.push({
         x1: sx - markerR - 1.5,
@@ -3979,30 +3979,30 @@ export const SurveyPlanMap: React.FC<SurveyPlanMapProps> = ({
                 acts.onSelectPoint(pt);
               }}
             >
-              <circle r="22" fill="transparent" />
+              <circle r="18" fill="transparent" />
               {isHighlightedSt && (
-                <circle r="16" fill="#FACC15" fillOpacity="0.24" stroke="#CA8A04" strokeWidth="2.8" />
+                <circle r="11.5" fill="#FACC15" fillOpacity="0.24" stroke="#CA8A04" strokeWidth="2.2" />
               )}
               {isHighlightedBs && (
-                <circle r="15" fill="#059669" fillOpacity="0.18" stroke="#059669" strokeWidth="2.8" />
+                <circle r="11" fill="#059669" fillOpacity="0.18" stroke="#059669" strokeWidth="2.2" />
               )}
               {isHighlightedRes && !isHighlightedSt && !isHighlightedBs && (
-                <circle r="14" fill="#D97706" fillOpacity="0.18" stroke="#D97706" strokeWidth="2.5" />
+                <circle r="10" fill="#D97706" fillOpacity="0.18" stroke="#D97706" strokeWidth="2" />
               )}
               {isStakeoutTarget && (
-                <circle r="15.5" fill="none" stroke="#EA580C" strokeWidth="2.8" />
+                <circle r="11" fill="none" stroke="#EA580C" strokeWidth="2.2" />
               )}
               {isLastObserved && !isSelected && !isInDraft && !pickedPointBadges?.[pt.id] && (
                 <circle
-                  r="12"
+                  r="8"
                   fill="#FACC15"
                   fillOpacity="0.22"
                   stroke="#CA8A04"
-                  strokeWidth="2"
+                  strokeWidth="1.6"
                 />
               )}
               {isInDraft && !isHighlightedSt && !isHighlightedBs && (
-                <circle r="14" fill="#FACC15" fillOpacity="0.24" stroke="#CA8A04" strokeWidth="2.8" />
+                <circle r="10" fill="#FACC15" fillOpacity="0.24" stroke="#CA8A04" strokeWidth="2.2" />
               )}
 
               {(() => {
@@ -4014,20 +4014,20 @@ export const SurveyPlanMap: React.FC<SurveyPlanMapProps> = ({
                 if (isStation) {
                   return (
                     <polygon
-                      points="0,-10 9,7 -9,7"
+                      points="0,-7 6.2,4.8 -6.2,4.8"
                       fill={overrideColor || '#EAB308'}
                       stroke={overrideColor ? '#FFFFFF' : '#0F172A'}
-                      strokeWidth="1.8"
+                      strokeWidth="1.3"
                     />
                   );
                 }
                 if (pt.type === 'control' || pt.type === 'backsight') {
                   return (
                     <polygon
-                      points="0,-9 8,6.5 -8,6.5"
+                      points="0,-6 5.2,4.2 -5.2,4.2"
                       fill={overrideColor || '#B45309'}
                       stroke="#FFFFFF"
-                      strokeWidth="1.6"
+                      strokeWidth="1.2"
                     />
                   );
                 }
@@ -4035,49 +4035,49 @@ export const SurveyPlanMap: React.FC<SurveyPlanMapProps> = ({
                   return pt.staked ? (
                     <g>
                       <circle
-                        r="7.8"
+                        r="5.2"
                         fill={isPickedOrSelected ? overrideColor : '#059669'}
                         stroke="#FFFFFF"
-                        strokeWidth="2"
+                        strokeWidth="1.4"
                       />
                       <path
-                        d="M-3.2 0.2 L-0.5 3 L3.8 -2.2"
+                        d="M-2.1 0.1 L-0.4 1.9 L2.5 -1.5"
                         fill="none"
                         stroke="#FFFFFF"
-                        strokeWidth="2"
+                        strokeWidth="1.4"
                         strokeLinecap="round"
                       />
                     </g>
                   ) : (
                     <g>
                       <circle
-                        r="7.5"
+                        r="5"
                         fill="#FFFFFF"
                         stroke={isPickedOrSelected ? overrideColor : '#EA580C'}
-                        strokeWidth="2.8"
+                        strokeWidth="1.8"
                       />
-                      <circle r="3" fill={isPickedOrSelected ? overrideColor : '#EA580C'} />
+                      <circle r="1.9" fill={isPickedOrSelected ? overrideColor : '#EA580C'} />
                     </g>
                   );
                 }
                 return (
                   <circle
-                    r={overrideColor || isLastObserved ? '6.6' : '5.8'}
+                    r={overrideColor || isLastObserved ? '4.2' : '3.4'}
                     fill={overrideColor || (isLastObserved ? '#B45309' : '#0F172A')}
                     stroke="#FFFFFF"
-                    strokeWidth="2"
+                    strokeWidth="1.3"
                   />
                 );
               })()}
 
               {activeOrderNum > 0 && (
-                <g transform="translate(-11, -12)">
-                  <circle r="7.5" fill="#FACC15" stroke="#0F172A" strokeWidth="1.5" />
+                <g transform="translate(-8, -9)">
+                  <circle r="6" fill="#FACC15" stroke="#0F172A" strokeWidth="1.3" />
                   <text
                     x="0"
-                    y="3.2"
+                    y="2.7"
                     textAnchor="middle"
-                    fontSize="9.5"
+                    fontSize="8"
                     fontWeight="900"
                     fill="#0F172A"
                   >
@@ -4091,10 +4091,10 @@ export const SurveyPlanMap: React.FC<SurveyPlanMapProps> = ({
                 return (
                   <text
                     x="0"
-                    y="-12"
+                    y="-9.5"
                     textAnchor="middle"
                     pointerEvents="none"
-                    fontSize="11"
+                    fontSize="10.5"
                     fontWeight="800"
                     fill={badge.color || '#2563EB'}
                     fontFamily='"JetBrains Mono", "Plus Jakarta Sans", "Noto Sans JP", sans-serif'
@@ -4105,10 +4105,10 @@ export const SurveyPlanMap: React.FC<SurveyPlanMapProps> = ({
               })()}
 
               {ptPhotoCount > 0 && (
-                <g transform="translate(-11, 13)">
-                  <circle r="7" fill="#059669" stroke="#FFFFFF" strokeWidth="1.5" />
-                  <rect x="-3.8" y="-2.4" width="7.6" height="5" rx="1" fill="#FFFFFF" />
-                  <circle cx="0" cy="0.1" r="1.4" fill="#059669" />
+                <g transform="translate(-8, 9.5)">
+                  <circle r="5.5" fill="#059669" stroke="#FFFFFF" strokeWidth="1.2" />
+                  <rect x="-3" y="-1.9" width="6" height="4" rx="0.8" fill="#FFFFFF" />
+                  <circle cx="0" cy="0.1" r="1.1" fill="#059669" />
                 </g>
               )}
             </g>

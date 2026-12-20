@@ -7,11 +7,9 @@ import {
   Eye,
   EyeOff,
   Maximize2,
-  Play,
   Ruler,
   Search,
   Tag,
-  VolumeX,
   X,
 } from 'lucide-react';
 import {
@@ -35,12 +33,9 @@ import {
 import {applyRule, fmtCoord, fmtDist, fmtHeight, getActiveCalc} from '../utils/rounding';
 import {
   getStakeTrkBeepIntervalMs,
-  getVoiceVolumePct,
   playStakeTrkProximityBeep,
   playSuccessBeep,
   playUiBeep,
-  speakJa,
-  stopAllSpeech,
   triggerStakeGuideFeedback,
 } from '../utils/soundEngine';
 import {TargetBadgeButton} from './FieldPocketChrome';
@@ -248,7 +243,7 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
   onShowTopNotice,
 }) => {
   const [stakeSection, setStakeSection] = useState<'coord' | 'route'>('coord');
-  const [viewTab, setViewTab] = useState<'list' | 'radar' | 'map' | 'numeric'>('radar');
+  const [viewTab, setViewTab] = useState<'list' | 'map' | 'radar' | 'numeric'>('list');
   const [mapPickedCardOpen, setMapPickedCardOpen] = useState(false);
   const [autoRadarThresholdM, setAutoRadarThresholdM] = useState<number>(() => {
     try {
@@ -309,6 +304,14 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
   const [pickerMode, setPickerMode] = useState<'all' | 'history' | null>(null);
   const [typeFilter, setTypeFilter] = useState<'all' | 'stakeout'>('all');
   const [showConditionModal, setShowConditionModal] = useState(false);
+  const [toleranceDraft, setToleranceDraft] = useState(String(toleranceMm));
+  const [htDraft, setHtDraft] = useState(String(ht));
+  useEffect(() => {
+    if (showConditionModal) {
+      setToleranceDraft(String(toleranceMm));
+      setHtDraft(htUnset ? '' : String(ht));
+    }
+  }, [showConditionModal, toleranceMm, ht, htUnset]);
   const [showRecordConfirm, setShowRecordConfirm] = useState(false);
   const [recordPointName, setRecordPointName] = useState('');
   const [recordCode, setRecordCode] = useState('測設確認');
@@ -1409,7 +1412,7 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
 
   return (
     <div className="flex-1 min-h-0 h-full flex flex-col justify-between bg-[#F6F5F0] text-slate-900 relative">
-      {/* Permanent Wide-View Compact Single-Row Top Bar: [≡] [<] Target [>] | [一覧|誘導|平面|数値] */}
+      {/* Permanent Wide-View Compact Single-Row Top Bar: [≡] [<] Target [>] | [一覧|平面|誘導|数値] */}
       <div className="bg-[#FEFCE8] border-b border-[#EAB308] px-1.5 py-1 flex items-center justify-between gap-1 shrink-0 relative z-20">
         <div className="flex items-center gap-1 min-w-0 flex-1">
           <button
@@ -1467,8 +1470,8 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
           {(
             [
               {id: 'list', label: stakeSection === 'route' ? '測点' : '一覧'},
-              {id: 'radar', label: '誘導'},
               {id: 'map', label: '平面'},
+              {id: 'radar', label: '誘導'},
               {id: 'numeric', label: '数値'},
             ] as const
           ).map((t) => (
@@ -1617,7 +1620,7 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
                   className="col-span-2 min-h-[40px] px-2 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-800 font-bold flex items-center justify-center gap-1.5"
                 >
                   <IconSettingsPresets className="w-5 h-5 shrink-0" />
-                  <span>
+                  <span className="text-left text-[11px]">
                     条件設定 (許容 ±{toleranceMm}mm · HT {htUnset ? '設定なし' : `${fmtHeight(ht)}m`})
                   </span>
                 </button>
@@ -3174,9 +3177,9 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full sm:max-w-xs rounded-t-2xl sm:rounded-2xl bg-white text-slate-900 border-2 border-[#EAB308] shadow-2xl overflow-hidden pb-safe"
+            className="w-full sm:max-w-xs max-h-[90dvh] flex flex-col rounded-t-2xl sm:rounded-2xl bg-white text-slate-900 border-2 border-[#EAB308] shadow-2xl overflow-hidden"
           >
-            <div className="bg-[#FEF9C3] border-b-2 border-[#CA8A04] px-4 py-3 flex items-center justify-between">
+            <div className="bg-[#FEF9C3] border-b-2 border-[#CA8A04] px-3.5 py-2.5 sm:px-4 sm:py-3 flex items-center justify-between shrink-0">
               <span className="text-sm font-extrabold text-slate-950 flex items-center gap-2">
                 <IconSettingsPresets className="w-5 h-5 shrink-0" />
                 <span>測設 条件設定</span>
@@ -3184,22 +3187,33 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
               <button
                 type="button"
                 onClick={() => setShowConditionModal(false)}
-                className="min-w-[40px] min-h-[40px] flex items-center justify-center text-slate-700"
+                className="min-w-[36px] min-h-[36px] flex items-center justify-center text-slate-700"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="p-4 space-y-3 text-xs">
+            <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-4 space-y-2.5 sm:space-y-3 text-xs">
               <div>
                 <label className="block font-bold text-slate-600 mb-1">水平許容誤差 (mm)</label>
                 <input
-                  type="number"
-                  min={1}
-                  value={toleranceMm}
-                  onChange={(e) =>
-                    onUpdateToleranceMm(Math.max(1, parseInt(e.target.value, 10) || 10))
-                  }
-                  className="w-full h-11 px-3 rounded-xl bg-slate-50 border border-slate-300 font-mono font-bold text-sm text-slate-900"
+                  type="text"
+                  inputMode="numeric"
+                  value={toleranceDraft}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setToleranceDraft(val);
+                    const parsed = parseInt(val, 10);
+                    if (Number.isFinite(parsed) && parsed >= 1) {
+                      onUpdateToleranceMm(parsed);
+                    }
+                  }}
+                  onBlur={() => {
+                    const parsed = parseInt(toleranceDraft, 10);
+                    const committed = Number.isFinite(parsed) && parsed >= 1 ? parsed : toleranceMm;
+                    setToleranceDraft(String(committed));
+                    onUpdateToleranceMm(committed);
+                  }}
+                  className="w-full h-10 sm:h-11 px-3 rounded-xl bg-slate-50 border border-slate-300 font-mono font-bold text-sm text-slate-900"
                 />
               </div>
               <div>
@@ -3207,7 +3221,12 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
                   <label className="font-bold text-slate-600">目標プリズム高 HT (m)</label>
                   <button
                     type="button"
-                    onClick={() => onUpdateHt(htUnset ? (selectedPrism.defaultHt || 1.5) : 0, !htUnset)}
+                    onClick={() => {
+                      const nextUnset = !htUnset;
+                      const nextHt = nextUnset ? 0 : selectedPrism.defaultHt || 1.5;
+                      setHtDraft(nextUnset ? '' : String(nextHt));
+                      onUpdateHt(nextHt, nextUnset);
+                    }}
                     className={`px-2 py-0.5 rounded-lg border text-[11px] font-extrabold transition-colors ${
                       htUnset
                         ? 'bg-slate-800 border-slate-900 text-white'
@@ -3218,33 +3237,47 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
                   </button>
                 </div>
                 <input
-                  type="number"
-                  step="0.01"
-                  value={htUnset ? '' : ht}
+                  type="text"
+                  inputMode="decimal"
+                  value={htUnset ? '' : htDraft}
                   placeholder={htUnset ? '設定なし (0.000mとして計算)' : '1.500'}
                   disabled={htUnset}
-                  onChange={(e) => onUpdateHt(Math.max(0, parseFloat(e.target.value) || 0), false)}
-                  className={`w-full h-11 px-3 rounded-xl border border-slate-300 font-mono font-bold text-sm ${
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setHtDraft(val);
+                    const parsed = parseFloat(val);
+                    if (Number.isFinite(parsed) && parsed >= 0) {
+                      onUpdateHt(parsed, false);
+                    }
+                  }}
+                  onBlur={() => {
+                    if (htUnset) return;
+                    const parsed = parseFloat(htDraft);
+                    const committed = Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+                    setHtDraft(String(committed));
+                    onUpdateHt(committed, false);
+                  }}
+                  className={`w-full h-10 sm:h-11 px-3 rounded-xl border border-slate-300 font-mono font-bold text-sm ${
                     htUnset ? 'bg-slate-100 text-slate-400' : 'bg-slate-50 text-slate-900'
                   }`}
                 />
               </div>
-              <label className="flex items-center justify-between min-h-[40px] font-bold text-slate-800 cursor-pointer">
+              <label className="flex items-center justify-between min-h-[38px] font-bold text-slate-800 cursor-pointer gap-2">
                 <span>未測設の点のみ表示</span>
                 <input
                   type="checkbox"
                   checked={effectiveOnlyUnstaked}
                   onChange={(e) => setEffectiveOnlyUnstaked(e.target.checked)}
-                  className="w-5 h-5 accent-[#CA8A04]"
+                  className="w-5 h-5 accent-[#CA8A04] shrink-0"
                 />
               </label>
-              <label className="flex items-center justify-between min-h-[40px] font-bold text-slate-800 cursor-pointer">
+              <label className="flex items-center justify-between min-h-[38px] font-bold text-slate-800 cursor-pointer gap-2">
                 <span>結線された隣点間距離を表示</span>
                 <input
                   type="checkbox"
                   checked={showAdjacentDist}
                   onChange={(e) => handleToggleAdjacentDist(e.target.checked)}
-                  className="w-5 h-5 accent-[#CA8A04]"
+                  className="w-5 h-5 accent-[#CA8A04] shrink-0"
                 />
               </label>
               <div>
@@ -3291,102 +3324,21 @@ export const StakeoutPanel: React.FC<StakeoutPanelProps> = ({
                   ))}
                 </div>
               </div>
-              <label className="flex items-center justify-between min-h-[44px] font-bold text-slate-800 cursor-pointer">
+              <label className="flex items-center justify-between min-h-[38px] font-bold text-slate-800 cursor-pointer gap-2">
                 <span>音声距離案内・到達ビープ</span>
                 <input
                   type="checkbox"
                   checked={voiceEnabled}
                   onChange={onToggleVoice}
-                  className="w-5 h-5 accent-[#CA8A04]"
+                  className="w-5 h-5 accent-[#CA8A04] shrink-0"
                 />
               </label>
-              {onUpdateSoundSettings && (
-                <div className="p-2.5 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-bold text-slate-700">音声ガイド音量</span>
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-mono font-extrabold text-xs text-[#92400E] min-w-[40px] text-right">
-                        {getVoiceVolumePct(soundSettings)}%
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          speakJa('音声ガイドの音量をテストしています', soundSettingsRef.current)
-                        }
-                        className="min-h-[28px] px-2 rounded-lg border border-[#CA8A04] bg-white hover:bg-amber-50 text-[#92400E] font-bold text-[11px] flex items-center gap-1"
-                      >
-                        <Play className="w-3 h-3 fill-current" />
-                        <span>テスト</span>
-                      </button>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        stopAllSpeech();
-                        onUpdateSoundSettings({voiceVolume: 0});
-                      }}
-                      title="消音 (0%)"
-                      className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 ${
-                        getVoiceVolumePct(soundSettings) === 0
-                          ? 'bg-red-100 border-red-300 text-red-700'
-                          : 'bg-white border-slate-300 text-slate-600'
-                      }`}
-                    >
-                      <VolumeX className="w-4 h-4" />
-                    </button>
-                    <input
-                      type="range"
-                      min={0}
-                      max={100}
-                      step={5}
-                      value={getVoiceVolumePct(soundSettings)}
-                      onChange={(e) => {
-                        const val = Number(e.target.value);
-                        if (val <= 0) stopAllSpeech();
-                        onUpdateSoundSettings({voiceVolume: val});
-                      }}
-                      onPointerUp={(e) =>
-                        speakJa('音声テストです', {
-                          ...soundSettingsRef.current,
-                          voiceVolume: Number(e.currentTarget.value),
-                        })
-                      }
-                      onTouchEnd={(e) =>
-                        speakJa('音声テストです', {
-                          ...soundSettingsRef.current,
-                          voiceVolume: Number(e.currentTarget.value),
-                        })
-                      }
-                      className="flex-1 h-2 accent-[#CA8A04] cursor-pointer"
-                    />
-                  </div>
-                  <div className="grid grid-cols-4 gap-1">
-                    {[30, 60, 80, 100].map((v) => (
-                      <button
-                        key={v}
-                        type="button"
-                        onClick={() => {
-                          onUpdateSoundSettings({voiceVolume: v});
-                          speakJa('音声テストです', {...soundSettingsRef.current, voiceVolume: v});
-                        }}
-                        className={`h-7 rounded border text-[10px] font-mono font-bold ${
-                          getVoiceVolumePct(soundSettings) === v
-                            ? 'bg-[#FACC15] border-[#CA8A04] text-slate-950'
-                            : 'bg-white border-slate-300 text-slate-700'
-                        }`}
-                      >
-                        {v}%
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
+            </div>
+            <div className="shrink-0 p-3 sm:p-4 pt-2 border-t border-amber-100 bg-white pb-safe">
               <button
                 type="button"
                 onClick={() => setShowConditionModal(false)}
-                className="w-full min-h-[46px] rounded-xl bg-[#FACC15] hover:bg-[#EAB308] border border-[#CA8A04] text-slate-950 font-extrabold text-sm"
+                className="w-full min-h-[44px] rounded-xl bg-[#FACC15] hover:bg-[#EAB308] border border-[#CA8A04] text-slate-950 font-extrabold text-sm"
               >
                 OK
               </button>

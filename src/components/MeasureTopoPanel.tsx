@@ -103,6 +103,7 @@ export interface VerifyBacksightInfo {
   backsightX?: number;
   backsightY?: number;
   backsightZ?: number;
+  preVerifyPointName?: string;
 }
 
 interface MeasureTopoPanelProps {
@@ -381,7 +382,7 @@ export const MeasureTopoPanel: React.FC<MeasureTopoPanelProps> = ({
     seq: number;
   } | null>(null);
   const [mapInteractionMode, setMapInteractionMode] = useState<string>('pan');
-  const [dimension, setDimension] = useState<'2D' | '3D'>('3D');
+  const dimension: '2D' | '3D' = '3D';
   const [twoFace, setTwoFace] = useState<boolean>(defaultTwoFace);
   const [obsMode, setObsMode] = useState<'HV' | 'HD' | 'SD'>('SD');
   const activeFeatureCodes =
@@ -420,6 +421,15 @@ export const MeasureTopoPanel: React.FC<MeasureTopoPanelProps> = ({
   const [showCodeLinkModal, setShowCodeLinkModal] = useState<boolean>(false);
   const [obsUndoStack, setObsUndoStack] = useState<ObsUndoEntry[]>([]);
   const prefixDraftMapRef = useRef<Record<string, string>>({});
+  const preHashPointNameRef = useRef<string | null>(
+    nextPointName.trim() && !nextPointName.trim().endsWith('#') ? nextPointName.trim() : null
+  );
+  useEffect(() => {
+    const trimmed = nextPointName.trim();
+    if (trimmed && !trimmed.endsWith('#')) {
+      preHashPointNameRef.current = trimmed;
+    }
+  }, [nextPointName]);
 
   // Special Observation (特殊観測: 測定のみ / オフセット / 2点オフセット / 距離方向個別 / ポール)
   const [showSpecialDrawer, setShowSpecialDrawer] = useState(false);
@@ -444,8 +454,10 @@ export const MeasureTopoPanel: React.FC<MeasureTopoPanelProps> = ({
   const [offsetDistStr, setOffsetDistStr] = useState<string>('0');
   const [offsetOut, setOffsetOut] = useState<number>(0);
   const [offsetRight, setOffsetRight] = useState<number>(0);
-  const [poleVertOffset, setPoleVertOffset] = useState<number>(0);
-  const [poleHorizOffset, setPoleHorizOffset] = useState<number>(0);
+  const [poleVertOffsetStr, setPoleVertOffsetStr] = useState<string>('0');
+  const [poleHorizOffsetStr, setPoleHorizOffsetStr] = useState<string>('0');
+  const poleVertOffset = parseFloat(poleVertOffsetStr) || 0;
+  const poleHorizOffset = parseFloat(poleHorizOffsetStr) || 0;
 
   // Two-Point Offset (2点オフセット / 隠蔽点・延長・オフセット)
   const [twoPtA, setTwoPtA] = useState<{x: number; y: number; z: number; sd: number} | null>(null);
@@ -639,7 +651,9 @@ export const MeasureTopoPanel: React.FC<MeasureTopoPanelProps> = ({
   const latestUndo = activeUndoStack[0] ?? null;
 
   const computeNextNameForPrefix = (targetPrefix: string): string => {
-    prefixDraftMapRef.current[currentPrefix] = nextPointName;
+    if (!nextPointName.trim().endsWith('#')) {
+      prefixDraftMapRef.current[currentPrefix] = nextPointName;
+    }
     if (!perPrefixNumbering) {
       const baseNum = currentNumStr || '1';
       return `${targetPrefix}${baseNum}`;
@@ -670,11 +684,20 @@ export const MeasureTopoPanel: React.FC<MeasureTopoPanelProps> = ({
   };
 
   const stepNextPointName = (delta: 1 | -1) => {
-    const stepped = stepPointName(nextPointName, delta);
+    const isHashSelected = nextPointName.trim().endsWith('#');
+    const baseName = isHashSelected
+      ? preHashPointNameRef.current ||
+        verifyBacksight?.preVerifyPointName?.trim() ||
+        defaultObsPointName
+      : nextPointName;
+    const stepped = stepPointName(baseName, delta);
     const nextName = avoidDuplicatePointName
       ? resolveUniquePointName(stepped, namingPoints, delta, obsListForDupCheck).name
       : stepped;
-    prefixDraftMapRef.current[splitPointName(nextName).prefix] = nextName;
+    if (!nextName.trim().endsWith('#')) {
+      preHashPointNameRef.current = nextName;
+      prefixDraftMapRef.current[splitPointName(nextName).prefix] = nextName;
+    }
     onChangeNextPointName(nextName);
   };
 
@@ -807,8 +830,8 @@ export const MeasureTopoPanel: React.FC<MeasureTopoPanelProps> = ({
       y: calc.coordMode === 'round' ? applyRule(baseY + ry * latDist, calc.coord, calc) : Number((baseY + ry * latDist).toFixed(4)),
       z:
         calc.coordMode === 'round'
-          ? applyRule(dimension === '2D' ? station.stationZ : baseZ, calc.height, calc)
-          : Number((dimension === '2D' ? station.stationZ : baseZ).toFixed(4)),
+          ? applyRule(baseZ, calc.height, calc)
+          : Number(baseZ.toFixed(4)),
     };
   })();
 
@@ -1091,7 +1114,7 @@ export const MeasureTopoPanel: React.FC<MeasureTopoPanelProps> = ({
       vd: calc.vd,
       x: calc.x,
       y: calc.y,
-      z: dimension === '2D' ? station.stationZ : calc.z,
+      z: calc.z,
       face: preview.meas1.face,
       edmMode: preview.meas1.edmMode,
       twoFaceCheck: preview.twoFaceCheck,
@@ -1342,8 +1365,8 @@ export const MeasureTopoPanel: React.FC<MeasureTopoPanelProps> = ({
       y: calc.coordMode === 'round' ? applyRule(c.y, calc.coord, calc) : Number(c.y.toFixed(4)),
       z:
         calc.coordMode === 'round'
-          ? applyRule(dimension === '2D' ? station.stationZ : c.z, calc.height, calc)
-          : Number((dimension === '2D' ? station.stationZ : c.z).toFixed(4)),
+          ? applyRule(c.z, calc.height, calc)
+          : Number(c.z.toFixed(4)),
       sd: m.sd,
     };
     if (slot === 1) {
@@ -1861,7 +1884,13 @@ export const MeasureTopoPanel: React.FC<MeasureTopoPanelProps> = ({
             {nextPointName.trim() !== verifyTargetName && (
               <button
                 type="button"
-                onClick={() => onChangeNextPointName(verifyTargetName)}
+                onClick={() => {
+                  const trimmed = nextPointName.trim();
+                  if (trimmed && !trimmed.endsWith('#')) {
+                    preHashPointNameRef.current = trimmed;
+                  }
+                  onChangeNextPointName(verifyTargetName);
+                }}
                 className="min-h-[28px] px-2 rounded-lg bg-[#FACC15] hover:bg-[#EAB308] border border-[#CA8A04] text-slate-950 text-[11px] font-extrabold whitespace-nowrap"
               >
                 点名セット
@@ -1923,8 +1952,11 @@ export const MeasureTopoPanel: React.FC<MeasureTopoPanelProps> = ({
                 onPickPointOnMapOverride
                   ? (pt) => {
                       if (onPickPointOnMapOverride(pt)) return;
+                      const currentTrimmed = nextPointName.trim();
+                      if (currentTrimmed && !currentTrimmed.endsWith('#')) {
+                        preHashPointNameRef.current = currentTrimmed;
+                      }
                       const hashed = formatKnownPointNameWithHash(pt.name);
-                      prefixDraftMapRef.current[splitPointName(hashed).prefix] = hashed;
                       setNameDraft(hashed);
                       onChangeNextPointName(hashed);
                       setLastNotice(`既知点「${pt.name}」を選択 → 点名 ${hashed}`);
@@ -1936,8 +1968,11 @@ export const MeasureTopoPanel: React.FC<MeasureTopoPanelProps> = ({
               onSelectPoint={(pt) => {
                 onSelectPointNotify?.(pt);
                 if (onPickPointOnMapOverride?.(pt)) return;
+                const currentTrimmed = nextPointName.trim();
+                if (currentTrimmed && !currentTrimmed.endsWith('#')) {
+                  preHashPointNameRef.current = currentTrimmed;
+                }
                 const hashed = formatKnownPointNameWithHash(pt.name);
-                prefixDraftMapRef.current[splitPointName(hashed).prefix] = hashed;
                 setNameDraft(hashed);
                 onChangeNextPointName(hashed);
                 setLastNotice(`既知点「${pt.name}」を選択 → 点名 ${hashed}`);
@@ -1954,15 +1989,8 @@ export const MeasureTopoPanel: React.FC<MeasureTopoPanelProps> = ({
       ) : compactNumericLayout ? (
         /* Compact No-Scroll Numeric Detail View (e.g. Radial Cross-Section) */
         <div className="flex-1 min-h-0 overflow-hidden px-2 py-1.5 flex flex-col gap-1.5 bg-[#F6F5F0]">
-          <div className="rounded-xl bg-white border border-amber-200 px-2 py-1 flex items-center justify-between gap-1.5 text-[11px] shadow-2xs shrink-0">
+          <div className="rounded-xl bg-white border border-amber-200 px-2 py-1 flex items-center justify-between gap-1.5 text-[11px] shadow-2xs shrink-0 min-w-0 w-full">
             <div className="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                onClick={() => setDimension((d) => (d === '3D' ? '2D' : '3D'))}
-                className="h-7 px-2 rounded-lg border border-amber-300 bg-[#FEF9C3] hover:bg-[#FEF08A] text-slate-950 font-extrabold text-[11px]"
-              >
-                {dimension}
-              </button>
               <button
                 type="button"
                 onClick={() => setTwoFace((v) => !v)}
@@ -1988,7 +2016,7 @@ export const MeasureTopoPanel: React.FC<MeasureTopoPanelProps> = ({
             <button
               type="button"
               onClick={onOpenElectronicLevel}
-              className={`font-mono h-7 px-2 rounded-lg border text-[10.5px] truncate transition-colors ${
+              className={`font-mono h-7 px-1.5 sm:px-2 rounded-lg border text-[10px] sm:text-[10.5px] min-w-0 truncate transition-colors ${
                 tiltAlert
                   ? 'bg-red-50 border-red-300 text-red-700 font-extrabold hover:bg-red-100'
                   : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-amber-50 hover:border-amber-300'
@@ -2002,26 +2030,26 @@ export const MeasureTopoPanel: React.FC<MeasureTopoPanelProps> = ({
           </div>
 
           {/* Compact High-Contrast H/V/D & Coord Readout */}
-          <div className="rounded-xl bg-white border-2 border-[#EAB308] overflow-hidden font-mono tabular-nums shadow-2xs shrink-0">
-            <div className="grid grid-cols-2 divide-x divide-amber-100 border-b border-amber-100">
-              <div className="px-2.5 py-1 flex items-baseline justify-between gap-1">
-                <span className="font-sans text-[10.5px] font-bold text-slate-500 shrink-0">HA</span>
-                <span className="text-base sm:text-lg font-extrabold text-slate-950 truncate">
+          <div className="rounded-xl bg-white border-2 border-[#EAB308] overflow-hidden font-mono tabular-nums shadow-2xs shrink-0 w-full min-w-0">
+            <div className="grid grid-cols-2 divide-x divide-amber-100 border-b border-amber-100 min-w-0">
+              <div className="px-1.5 sm:px-2.5 py-1 flex items-baseline justify-between gap-1 min-w-0">
+                <span className="font-sans text-[10px] sm:text-[10.5px] font-bold text-slate-500 shrink-0">HA</span>
+                <span className="text-[13px] sm:text-lg font-extrabold text-slate-950 truncate whitespace-nowrap">
                   {formatDMS(normalizeRad(telemetry.haRad))}
                 </span>
               </div>
-              <div className="px-2.5 py-1 flex items-baseline justify-between gap-1">
-                <span className="font-sans text-[10.5px] font-bold text-slate-500 shrink-0">VA</span>
-                <span className="text-base sm:text-lg font-extrabold text-slate-950 truncate">
+              <div className="px-1.5 sm:px-2.5 py-1 flex items-baseline justify-between gap-1 min-w-0">
+                <span className="font-sans text-[10px] sm:text-[10.5px] font-bold text-slate-500 shrink-0">VA</span>
+                <span className="text-[13px] sm:text-lg font-extrabold text-slate-950 truncate whitespace-nowrap">
                   {formatDMS(normalizeRad(telemetry.vaRad))}
                 </span>
               </div>
             </div>
-            <div className="px-2.5 py-1 flex items-baseline justify-between gap-2 border-b border-amber-100 bg-[#FEFCE8]/60">
-              <span className="font-sans text-[11px] font-bold text-slate-600 shrink-0">
+            <div className="px-2 sm:px-2.5 py-1 flex items-baseline justify-between gap-2 border-b border-amber-100 bg-[#FEFCE8]/60 min-w-0">
+              <span className="font-sans text-[10.5px] sm:text-[11px] font-bold text-slate-600 shrink-0 whitespace-nowrap">
                 {obsMode === 'SD' ? '斜距離 (SD)' : obsMode === 'HD' ? '水平距離 (HD)' : '角度のみ'}
               </span>
-              <span className="text-xl font-extrabold text-[#92400E]">
+              <span className="text-lg sm:text-xl font-extrabold text-[#92400E] whitespace-nowrap truncate">
                 {obsMode === 'SD'
                   ? `${fmtDist(telemetry.sd)} m`
                   : obsMode === 'HD'
@@ -2029,8 +2057,8 @@ export const MeasureTopoPanel: React.FC<MeasureTopoPanelProps> = ({
                   : 'HV'}
               </span>
             </div>
-            <div className="px-2.5 py-1 text-[11px] text-slate-700 font-bold truncate flex items-center justify-between gap-2">
-              <span className="truncate">
+            <div className="px-2 sm:px-2.5 py-1 text-[10.5px] sm:text-[11px] text-slate-700 font-bold truncate flex items-center justify-between gap-2 min-w-0">
+              <span className="min-w-0 truncate">
                 X {fmtCoord(previewCoord.x)} · Y {fmtCoord(previewCoord.y)}
                 {showElevation && (
                   <>
@@ -2063,58 +2091,16 @@ export const MeasureTopoPanel: React.FC<MeasureTopoPanelProps> = ({
         </div>
       ) : (
         /* Scrollable Numeric Detail View (Pattern-A Warm Field Paper & Yellow Cards) */
-        <div className="flex-1 overflow-y-auto p-3 md:px-6 md:py-3 space-y-2.5 bg-[#F6F5F0]">
-          <div className="rounded-2xl bg-white border-2 border-amber-200 px-3 py-2 flex items-center justify-between text-[11px] shadow-xs">
-            <span className="truncate text-slate-800 font-extrabold flex items-center gap-1.5">
-              <IconObserveTile className="w-5 h-5 shrink-0" />
-              <span className="truncate">現場: {jobName}</span>
-            </span>
-            <div className="flex items-center gap-1.5 shrink-0">
-              {!hideNumericReleaseTracking &&
-                telemetry.edmMode !== 'DR' &&
-                (telemetry.prismLocked || telemetry.trackingMode !== 'MANUAL') &&
-                onReleaseTracking && (
-                  <button
-                    type="button"
-                    onClick={() => void onReleaseTracking()}
-                    className="px-2 py-0.5 rounded-lg bg-red-600 hover:bg-red-700 text-white font-extrabold text-[11px] whitespace-nowrap"
-                  >
-                    追尾解除
-                  </button>
-                )}
-              <button
-                type="button"
-                onClick={onOpenElectronicLevel}
-                className={`font-mono px-2 py-0.5 rounded-lg border transition-colors ${
-                  tiltAlert
-                    ? 'bg-red-50 border-red-300 text-red-700 font-extrabold hover:bg-red-100'
-                    : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-amber-50 hover:border-amber-300'
-                }`}
-                title="電子気泡管・チルト状態を開く"
-              >
-                {showElectronicLevel
-                  ? `チルト ${formatTiltDMS(telemetry.tiltXSec)} / ${formatTiltDMS(telemetry.tiltYSec)} · F${telemetry.face}`
-                  : `${tiltAlert ? '⚠ 要整準エラー' : 'チルト監視OK'} · F${telemetry.face}`}
-              </button>
+        <div className="flex-1 min-w-0 w-full overflow-y-auto overflow-x-hidden px-2 py-2.5 sm:p-3 md:px-6 md:py-3 space-y-2.5 bg-[#F6F5F0]">
+          {/* 2-column Pattern Strip (always 3D) */}
+          <div className="grid grid-cols-2 gap-1 sm:gap-1.5 text-[11px] sm:text-xs font-extrabold min-w-0 w-full">
+            <div className="min-w-0 min-h-[38px] rounded-xl bg-[#FEF9C3] border-2 border-[#EAB308] text-slate-950 flex items-center justify-center px-1 text-center overflow-hidden">
+              <span className="truncate">{modeTitle}</span>
             </div>
-          </div>
-
-          {/* 3-column Pattern Strip */}
-          <div className="grid grid-cols-3 gap-1.5 text-xs font-extrabold">
-            <div className="min-h-[38px] rounded-xl bg-[#FEF9C3] border-2 border-[#EAB308] text-slate-950 flex items-center justify-center px-1 text-center truncate">
-              {modeTitle}
-            </div>
-            <button
-              type="button"
-              onClick={() => setDimension((d) => (d === '3D' ? '2D' : '3D'))}
-              className="min-h-[38px] rounded-xl border-2 border-amber-200 bg-white hover:bg-[#FEF9C3]/50 text-slate-900"
-            >
-              {dimension}
-            </button>
             <button
               type="button"
               onClick={() => setTwoFace((v) => !v)}
-              className={`min-h-[38px] rounded-xl border-2 ${
+              className={`min-w-0 min-h-[38px] px-1 rounded-xl border-2 truncate ${
                 twoFace
                   ? 'bg-[#FACC15] border-[#CA8A04] text-slate-950'
                   : 'bg-white border-amber-200 hover:bg-[#FEF9C3]/50 text-slate-900'
@@ -2161,32 +2147,32 @@ export const MeasureTopoPanel: React.FC<MeasureTopoPanelProps> = ({
           {numericExtraSlot}
 
           {/* Large H/V/D Readout Box */}
-          <div className="rounded-2xl bg-white border-2 border-[#EAB308] overflow-hidden font-mono tabular-nums shadow-xs">
-            <div className="bg-[#FEF9C3] border-b border-amber-200 px-3 py-1.5 flex items-center justify-between font-sans text-[11px] font-extrabold text-[#92400E]">
-              <span className="flex items-center gap-1.5">
+          <div className="rounded-2xl bg-white border-2 border-[#EAB308] overflow-hidden font-mono tabular-nums shadow-xs min-w-0 w-full">
+            <div className="bg-[#FEF9C3] border-b border-amber-200 px-2.5 sm:px-3 py-1.5 flex items-center justify-between gap-2 font-sans text-[11px] font-extrabold text-[#92400E]">
+              <span className="flex items-center gap-1.5 min-w-0 truncate">
                 <IconNumericReadout className="w-4 h-4 shrink-0" />
-                <span>リアルタイム測角・測距値</span>
+                <span className="truncate">リアルタイム測角・測距値</span>
               </span>
-              <span>F{telemetry.face}</span>
+              <span className="shrink-0">F{telemetry.face}</span>
             </div>
-            <div className="p-3 space-y-1.5">
-              <div className="flex items-baseline justify-between border-b border-amber-100 pb-1">
-                <span className="font-sans text-xs font-bold text-slate-500">水平角 (HA)</span>
-                <span className="text-2xl font-extrabold text-slate-950">
+            <div className="p-2.5 sm:p-3 space-y-1.5 min-w-0">
+              <div className="flex items-baseline justify-between gap-2 border-b border-amber-100 pb-1 min-w-0">
+                <span className="font-sans text-[11px] sm:text-xs font-bold text-slate-500 shrink-0 whitespace-nowrap">水平角 (HA)</span>
+                <span className="text-lg sm:text-2xl font-extrabold text-slate-950 whitespace-nowrap truncate">
                   {formatDMS(normalizeRad(telemetry.haRad))}
                 </span>
               </div>
-              <div className="flex items-baseline justify-between border-b border-amber-100 pb-1">
-                <span className="font-sans text-xs font-bold text-slate-500">鉛直角 (VA)</span>
-                <span className="text-2xl font-extrabold text-slate-950">
+              <div className="flex items-baseline justify-between gap-2 border-b border-amber-100 pb-1 min-w-0">
+                <span className="font-sans text-[11px] sm:text-xs font-bold text-slate-500 shrink-0 whitespace-nowrap">鉛直角 (VA)</span>
+                <span className="text-lg sm:text-2xl font-extrabold text-slate-950 whitespace-nowrap truncate">
                   {formatDMS(normalizeRad(telemetry.vaRad))}
                 </span>
               </div>
-              <div className="flex items-baseline justify-between border-b border-amber-100 pb-1">
-                <span className="font-sans text-xs font-bold text-slate-500">
+              <div className="flex items-baseline justify-between gap-2 border-b border-amber-100 pb-1 min-w-0">
+                <span className="font-sans text-[11px] sm:text-xs font-bold text-slate-500 shrink-0 whitespace-nowrap">
                   {obsMode === 'SD' ? '斜距離 (SD)' : obsMode === 'HD' ? '水平距離 (HD)' : '角度のみ'}
                 </span>
-                <span className="text-2xl font-extrabold text-[#92400E]">
+                <span className="text-lg sm:text-2xl font-extrabold text-[#92400E] whitespace-nowrap truncate">
                   {obsMode === 'SD'
                     ? `${fmtDist(telemetry.sd)} m`
                     : obsMode === 'HD'
@@ -2194,7 +2180,7 @@ export const MeasureTopoPanel: React.FC<MeasureTopoPanelProps> = ({
                     : 'HV'}
                 </span>
               </div>
-              <div className="text-[11px] text-slate-600 font-bold truncate pt-0.5">
+              <div className="text-[10.5px] sm:text-[11px] text-slate-600 font-bold truncate pt-0.5">
                 計算: X {fmtCoord(previewCoord.x)} · Y {fmtCoord(previewCoord.y)}
                 {showElevation && <> · Z {fmtHeight(previewZ)}</>}
               </div>
@@ -2418,8 +2404,8 @@ export const MeasureTopoPanel: React.FC<MeasureTopoPanelProps> = ({
                 setOffsetDistStr('0');
                 setOffsetOut(0);
                 setOffsetRight(0);
-                setPoleVertOffset(0);
-                setPoleHorizOffset(0);
+                setPoleVertOffsetStr('0');
+                setPoleHorizOffsetStr('0');
                 setSplitDir(null);
                 setSplitDist(null);
                 setTwoPtA(null);
@@ -2560,9 +2546,8 @@ export const MeasureTopoPanel: React.FC<MeasureTopoPanelProps> = ({
                   オフセット距離 (m)
                 </label>
                 <input
-                  type="number"
-                  min={0}
-                  step="0.05"
+                  type="text"
+                  inputMode="decimal"
                   value={offsetDistStr}
                   onChange={(e) => applyOffsetSelection(offsetDir, e.target.value)}
                   className="flex-1 h-9 px-2.5 rounded bg-white border border-slate-300 font-mono font-bold text-slate-900 text-right"
@@ -2669,8 +2654,8 @@ export const MeasureTopoPanel: React.FC<MeasureTopoPanelProps> = ({
                     P1→P2方向距離 (m)
                   </label>
                   <input
-                    type="number"
-                    step="0.05"
+                    type="text"
+                    inputMode="decimal"
                     value={twoPtDistStr}
                     onChange={(e) => setTwoPtDistStr(e.target.value)}
                     className="w-full h-8 px-2 rounded bg-white border border-slate-300 font-mono font-bold text-slate-900 text-right"
@@ -2681,8 +2666,8 @@ export const MeasureTopoPanel: React.FC<MeasureTopoPanelProps> = ({
                     横オフセット (+右/-左 m)
                   </label>
                   <input
-                    type="number"
-                    step="0.05"
+                    type="text"
+                    inputMode="decimal"
                     value={twoPtSideStr}
                     onChange={(e) => setTwoPtSideStr(e.target.value)}
                     className="w-full h-8 px-2 rounded bg-white border border-slate-300 font-mono font-bold text-slate-900 text-right"
@@ -2727,10 +2712,10 @@ export const MeasureTopoPanel: React.FC<MeasureTopoPanelProps> = ({
                   縦方向 上(+) / 下(-) m
                 </label>
                 <input
-                  type="number"
-                  step="0.05"
-                  value={poleVertOffset}
-                  onChange={(e) => setPoleVertOffset(parseFloat(e.target.value) || 0)}
+                  type="text"
+                  inputMode="decimal"
+                  value={poleVertOffsetStr}
+                  onChange={(e) => setPoleVertOffsetStr(e.target.value)}
                   className="w-full h-9 px-2 rounded bg-white border border-slate-300 font-mono font-bold text-slate-900 text-right"
                 />
               </div>
@@ -2739,10 +2724,10 @@ export const MeasureTopoPanel: React.FC<MeasureTopoPanelProps> = ({
                   横方向 右(+) / 左(-) m
                 </label>
                 <input
-                  type="number"
-                  step="0.05"
-                  value={poleHorizOffset}
-                  onChange={(e) => setPoleHorizOffset(parseFloat(e.target.value) || 0)}
+                  type="text"
+                  inputMode="decimal"
+                  value={poleHorizOffsetStr}
+                  onChange={(e) => setPoleHorizOffsetStr(e.target.value)}
                   className="w-full h-9 px-2 rounded bg-white border border-slate-300 font-mono font-bold text-slate-900 text-right"
                 />
               </div>
@@ -2867,7 +2852,7 @@ export const MeasureTopoPanel: React.FC<MeasureTopoPanelProps> = ({
               className="min-h-[54px] px-2 rounded-2xl bg-red-600 hover:bg-red-700 active:bg-red-800 border-2 border-red-800 text-white font-extrabold text-[15px] flex items-center justify-center gap-1.5 shadow-md"
             >
               <X className="w-6 h-6 shrink-0" />
-              <span>中 止</span>
+              <span className="text-[17px]">中 止</span>
             </button>
           ) : (
             <button
@@ -2876,7 +2861,7 @@ export const MeasureTopoPanel: React.FC<MeasureTopoPanelProps> = ({
               className="min-h-[54px] px-2 rounded-2xl bg-[#FACC15] hover:bg-[#EAB308] active:bg-[#CA8A04] border-2 border-[#CA8A04] text-slate-950 font-extrabold text-[15px] flex items-center justify-center gap-1.5 shadow-md"
             >
               <IconMeasureCrosshair className="w-7 h-7 shrink-0" />
-              <span>
+              <span className="text-[17px]">
                 {!hideSpecialObservation && showSpecialDrawer && specialTab === 'measure_only'
                   ? '測定(記録無)'
                   : !hideSpecialObservation &&
@@ -2899,7 +2884,7 @@ export const MeasureTopoPanel: React.FC<MeasureTopoPanelProps> = ({
               }`}
             >
               <IconSpecialObs className="w-6 h-6 shrink-0" />
-              <span>
+              <span className="text-[17px]">
                 {showSpecialDrawer ? '戻る' : hasAnySpecialActive ? '特殊(有)' : '特殊観測'}
               </span>
             </button>
@@ -3412,7 +3397,10 @@ export const MeasureTopoPanel: React.FC<MeasureTopoPanelProps> = ({
                           key={pt.id}
                           type="button"
                           onClick={() => {
-                            prefixDraftMapRef.current[splitPointName(hashed).prefix] = hashed;
+                            const currentTrimmed = nextPointName.trim();
+                            if (currentTrimmed && !currentTrimmed.endsWith('#')) {
+                              preHashPointNameRef.current = currentTrimmed;
+                            }
                             setNameDraft(hashed);
                             onChangeNextPointName(hashed);
                             setShowNameModal(false);

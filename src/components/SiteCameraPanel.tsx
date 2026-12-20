@@ -85,6 +85,7 @@ export const SiteCameraPanel: React.FC<SiteCameraPanelProps> = ({
   const [batchExportOpen, setBatchExportOpen] = useState(false);
   const [previewPhoto, setPreviewPhoto] = useState<JobPhoto | null>(null);
   const [previewFullscreen, setPreviewFullscreen] = useState(false);
+  const [previewLandscapeLocked, setPreviewLandscapeLocked] = useState(false);
   const [editingPhoto, setEditingPhoto] = useState<JobPhoto | null>(null);
   const [liveCameraOpen, setLiveCameraOpen] = useState(false);
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
@@ -146,9 +147,17 @@ export const SiteCameraPanel: React.FC<SiteCameraPanelProps> = ({
     }
   }, [preselectedPoint, autoOpenCapture]);
 
+  const closePreview = () => {
+    setPreviewFullscreen(false);
+    setPreviewLandscapeLocked(false);
+    setPreviewPhoto(null);
+  };
+
   const landscapeActive =
     isLandscapePref &&
-    (liveCameraOpen || (Boolean(previewPhoto) && previewFullscreen) || Boolean(editingPhoto));
+    (liveCameraOpen ||
+      (Boolean(previewPhoto) && (previewFullscreen || previewLandscapeLocked)) ||
+      Boolean(editingPhoto));
 
   // Switch Android to landscape mode when landscape photo orientation is active and camera, fullscreen preview, or editor is open
   useEffect(() => {
@@ -171,7 +180,11 @@ export const SiteCameraPanel: React.FC<SiteCameraPanelProps> = ({
         // ignore
       }
     }
+  }, [landscapeActive]);
+
+  useEffect(() => {
     return () => {
+      const bridge = TrimbleS5Driver.getAndroidBridge();
       bridge?.setCameraLandscapeMode?.(false);
       try {
         window.screen?.orientation?.unlock?.();
@@ -179,10 +192,11 @@ export const SiteCameraPanel: React.FC<SiteCameraPanelProps> = ({
         // ignore
       }
     };
-  }, [landscapeActive]);
+  }, []);
 
   // Handle Android hardware Back button while a camera/preview/export overlay is open.
   // Note: when editingPhoto is open, PhotoEditorModal handles s5-android-back in capture phase to undo step-by-step.
+  // When fullscreen preview is locked to landscape, only the explicit Close button should exit & unlock landscape.
   useEffect(() => {
     const handleBack = (e: Event) => {
       if (editingPhoto) {
@@ -193,11 +207,10 @@ export const SiteCameraPanel: React.FC<SiteCameraPanelProps> = ({
         setBatchExportOpen(false);
       } else if (previewPhoto) {
         e.preventDefault();
-        if (previewFullscreen) {
-          setPreviewFullscreen(false);
-        } else {
-          setPreviewPhoto(null);
+        if (previewFullscreen || previewLandscapeLocked) {
+          return;
         }
+        setPreviewPhoto(null);
       } else if (liveCameraOpen) {
         e.preventDefault();
         setLiveCameraOpen(false);
@@ -205,11 +218,19 @@ export const SiteCameraPanel: React.FC<SiteCameraPanelProps> = ({
     };
     window.addEventListener('s5-android-back', handleBack);
     return () => window.removeEventListener('s5-android-back', handleBack);
-  }, [batchExportOpen, editingPhoto, liveCameraOpen, previewFullscreen, previewPhoto]);
+  }, [
+    batchExportOpen,
+    editingPhoto,
+    liveCameraOpen,
+    previewFullscreen,
+    previewLandscapeLocked,
+    previewPhoto,
+  ]);
 
   useEffect(() => {
     if (!previewPhoto) {
       setPreviewFullscreen(false);
+      setPreviewLandscapeLocked(false);
     }
   }, [previewPhoto]);
 
@@ -912,11 +933,10 @@ export const SiteCameraPanel: React.FC<SiteCameraPanelProps> = ({
       {activePreviewPhoto && (
         <div
           onClick={() => {
-            if (previewFullscreen) {
-              setPreviewFullscreen(false);
-            } else {
-              setPreviewPhoto(null);
+            if (previewFullscreen || previewLandscapeLocked) {
+              return;
             }
+            closePreview();
           }}
           className={`fixed inset-0 z-50 bg-black flex flex-col items-center justify-center ${
             previewFullscreen ? 'p-0' : 'bg-black/95 p-1.5 sm:p-3'
@@ -943,7 +963,7 @@ export const SiteCameraPanel: React.FC<SiteCameraPanelProps> = ({
                 </div>
                 <button
                   type="button"
-                  onClick={() => setPreviewPhoto(null)}
+                  onClick={closePreview}
                   aria-label="プレビューを閉じる"
                   className="h-8 w-8 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 flex items-center justify-center shrink-0"
                 >
@@ -965,7 +985,12 @@ export const SiteCameraPanel: React.FC<SiteCameraPanelProps> = ({
                 alt={activePreviewPhoto.name}
                 photoKey={activePreviewPhoto.id}
                 fullscreen={previewFullscreen}
-                onPhotoTap={() => setPreviewFullscreen((v) => !v)}
+                onPhotoTap={() => {
+                  if (!previewFullscreen) {
+                    setPreviewFullscreen(true);
+                    setPreviewLandscapeLocked(true);
+                  }
+                }}
                 stageClassName={
                   isLandscapePref
                     ? 'aspect-[4/3] max-h-[58dvh] sm:h-[68dvh] sm:aspect-auto [@media(orientation:landscape)_and_(max-height:600px)]:h-full [@media(orientation:landscape)_and_(max-height:600px)]:aspect-auto'
@@ -986,12 +1011,12 @@ export const SiteCameraPanel: React.FC<SiteCameraPanelProps> = ({
               {previewFullscreen && (
                 <button
                   type="button"
-                  onClick={() => setPreviewFullscreen(false)}
-                  aria-label="全画面を解除"
-                  className="absolute top-2.5 right-2.5 z-30 h-9 px-2.5 rounded-lg bg-black/70 hover:bg-black/90 border border-white/25 text-white text-xs font-bold flex items-center gap-1"
+                  onClick={closePreview}
+                  aria-label="閉じる"
+                  className="absolute top-2.5 right-2.5 z-30 h-9 px-3 rounded-lg bg-black/75 hover:bg-black/90 border border-white/30 text-white text-xs font-extrabold flex items-center gap-1"
                 >
                   <X className="w-4 h-4" />
-                  <span>戻る</span>
+                  <span>閉じる</span>
                 </button>
               )}
             </div>
@@ -1011,7 +1036,7 @@ export const SiteCameraPanel: React.FC<SiteCameraPanelProps> = ({
                     </div>
                     <button
                       type="button"
-                      onClick={() => setPreviewPhoto(null)}
+                      onClick={closePreview}
                       aria-label="プレビューを閉じる"
                       className="h-6 w-6 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 flex items-center justify-center shrink-0"
                     >
@@ -1076,7 +1101,7 @@ export const SiteCameraPanel: React.FC<SiteCameraPanelProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setPreviewPhoto(null)}
+                    onClick={closePreview}
                     className="min-h-[32px] rounded-lg bg-slate-700 hover:bg-slate-600 text-white font-bold text-[11px]"
                   >
                     閉じる
